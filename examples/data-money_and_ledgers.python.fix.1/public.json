@@ -1,0 +1,28 @@
+{
+  "id": "57c9b965-c64e-4187-b691-e66656b1d644",
+  "title": "Marketplace seller payouts: commission calculation and a double-entry ledger",
+  "name": "Marketplace commission ledger",
+  "createdAt": "2026-11-29T02:37:25.796Z",
+  "durationMinutes": 20,
+  "language": "Python",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Finance reconciles our monthly commission against the contract (10% for standard sellers, 7.5% for pro, rounded half-up to the cent as the contract states). We are consistently a few cents short on sellers who sell lots of small items: a $1.25 sale at 10% should earn us $0.13 but the ledger books $0.12, and the totals never match the invoices we send. The ledger itself always balances. Fix payouts/money.py so the tests pass.",
+      "editable": [
+        "payouts/money.py"
+      ],
+      "tests": [
+        {
+          "path": "test_ledger.py",
+          "content": "import unittest\nfrom decimal import Decimal\n\nfrom payouts.commission import commission_for\nfrom payouts.ledger import FEES, Ledger\nfrom payouts.models import Order, OrderLine\nfrom payouts.money import format_money, to_money\n\n\ndef order(id, price, tier=\"standard\", quantity=1, seller=\"s1\"):\n    return Order(id=id, seller_id=seller, tier=tier, lines=[OrderLine(\"sku\", Decimal(price), quantity)])\n\n\nclass CommissionTests(unittest.TestCase):\n    def test_round_amounts_are_exact(self):\n        self.assertEqual(commission_for(order(\"o1\", \"100.00\")), Decimal(\"10.00\"))\n        self.assertEqual(commission_for(order(\"o2\", \"40.00\", tier=\"pro\")), Decimal(\"3.00\"))\n\n    def test_half_cent_rounds_up_for_standard_sellers(self):\n        fee = commission_for(order(\"o3\", \"1.25\"))\n        self.assertEqual(fee, Decimal(\"0.13\"), \"10% of $1.25 is 0.125, contract rounds half-up\")\n\n    def test_half_cent_rounds_up_for_pro_sellers(self):\n        fee = commission_for(order(\"o4\", \"2.00\", tier=\"pro\", quantity=1))\n        self.assertEqual(fee, Decimal(\"0.15\"))\n        self.assertEqual(commission_for(order(\"o5\", \"2.50\", tier=\"standard\")), Decimal(\"0.25\"))\n        self.assertEqual(commission_for(order(\"o6\", \"0.50\", tier=\"pro\")), Decimal(\"0.04\"), \"0.0375 rounds to 0.04\")\n\n    def test_unknown_tier_is_an_error(self):\n        with self.assertRaises(ValueError):\n            commission_for(order(\"o7\", \"10.00\", tier=\"gold\"))\n\n    def test_to_money_normalises_inputs(self):\n        self.assertEqual(to_money(\"19.999\"), Decimal(\"20.00\"))\n        self.assertEqual(to_money(0.1 + 0.2), Decimal(\"0.30\"))\n        self.assertEqual(format_money(Decimal(\"-1234.5\")), \"-$1,234.50\")\n\n\nclass LedgerTests(unittest.TestCase):\n    def test_sale_splits_gross_between_fee_and_seller(self):\n        ledger = Ledger()\n        ledger.post_sale(order(\"o1\", \"1.25\"))\n        self.assertEqual(ledger.balance(FEES), Decimal(\"0.13\"))\n        self.assertEqual(ledger.balance(\"seller:s1\"), Decimal(\"1.12\"))\n        self.assertTrue(ledger.is_balanced())\n\n    def test_many_small_sales_add_up_to_the_contract_total(self):\n        ledger = Ledger()\n        for i in range(10):\n            ledger.post_sale(order(f\"o{i}\", \"1.25\"))\n        print(ledger.statement(\"s1\"))\n        self.assertEqual(ledger.balance(FEES), Decimal(\"1.30\"), \"ten fees of 0.13\")\n        self.assertEqual(ledger.balance(\"seller:s1\"), Decimal(\"11.20\"))\n        self.assertTrue(ledger.is_balanced())\n\n    def test_refund_reverses_the_sale_and_duplicates_are_refused(self):\n        ledger = Ledger()\n        sale = order(\"o1\", \"19.99\", tier=\"pro\")\n        ledger.post_sale(sale)\n        with self.assertRaises(ValueError):\n            ledger.post_sale(sale)\n        ledger.post_refund(\"o1\")\n        self.assertEqual(ledger.balance(FEES), Decimal(\"0.00\"))\n        self.assertEqual(ledger.balance(\"seller:s1\"), Decimal(\"0.00\"))\n        self.assertTrue(ledger.is_balanced())\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.data.money_and_ledgers",
+    "backend.testing.unit_test_design"
+  ]
+}

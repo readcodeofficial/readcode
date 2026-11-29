@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "warehouse/StockDb.java",
+          "content": "package warehouse;\n\nimport java.util.HashMap;\nimport java.util.Map;\nimport java.util.function.Supplier;\n\n/** In-memory stand-in for the stock database used by integration tests: rows plus all-or-nothing transactions. */\npublic final class StockDb {\n    private Map<String, Stock> rows = new HashMap<>();\n\n    private static String key(String sku, String location) {\n        return sku + \"@\" + location;\n    }\n\n    public void insert(Stock stock) {\n        rows.put(key(stock.sku(), stock.location()), stock);\n    }\n\n    public Stock find(String sku, String location) {\n        return rows.get(key(sku, location));\n    }\n\n    public int total(String sku) {\n        int sum = 0;\n        for (Stock s : rows.values()) if (s.sku().equals(sku)) sum += s.quantity();\n        return sum;\n    }\n\n    /** Runs the work; if it throws, every change made inside it is undone and the exception is rethrown. */\n    public <T> T inTransaction(Supplier<T> work) {\n        Map<String, Stock> snapshot = new HashMap<>();\n        for (Map.Entry<String, Stock> e : rows.entrySet()) {\n            Stock s = e.getValue();\n            snapshot.put(e.getKey(), new Stock(s.sku(), s.location(), s.quantity()));\n        }\n        try {\n            return work.get();\n        } catch (RuntimeException e) {\n            rows = snapshot;\n            throw e;\n        }\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "inTransaction() takes its snapshot with new HashMap<>(rows), a shallow copy: the map is new but the Stock values are the same mutable objects the service then modifies. On failure the snapshot is restored, but it contains the already-debited Stock instances, so the rollback undoes nothing. The fix snapshots by copying each Stock, so the saved state is independent of later mutations and restoring it really returns the rows to their pre-transaction values."
+  ]
+}

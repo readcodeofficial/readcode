@@ -1,0 +1,28 @@
+{
+  "id": "ef2ff4c5-8800-4090-9ef2-15ef3870ebde",
+  "title": "Payroll payout run that keeps going after individual bank failures",
+  "name": "Payroll payout run",
+  "createdAt": "2026-11-29T02:39:31.717Z",
+  "durationMinutes": 20,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Finance found that several employees were never paid last Friday. The payroll dashboard showed the run as successful and no alert fired. The failed payouts do appear in the 'Failed' list of the summary, but the error returned from the run was nil, so the job scheduler marked it as green and never paged anyone. Fix PayRun so the tests pass.",
+      "editable": [
+        "payroll/payrun.go"
+      ],
+      "tests": [
+        {
+          "path": "payroll_test.go",
+          "content": "package tests\n\nimport (\n\t\"errors\"\n\t\"slices\"\n\t\"strings\"\n\t\"testing\"\n\n\t\"exercise/src/payroll\"\n)\n\nfunc batch() []payroll.Payout {\n\treturn []payroll.Payout{\n\t\t{ID: \"p1\", Account: \"DE01\", Cents: 250000},\n\t\t{ID: \"p2\", Account: \"DE02\", Cents: 310050},\n\t\t{ID: \"p3\", Account: \"DE03\", Cents: 199999},\n\t}\n}\n\nfunc TestAllPaid(t *testing.T) {\n\tg := payroll.NewFakeGateway(nil)\n\tsum, err := payroll.NewPayRun(g).Execute(batch())\n\tif err != nil {\n\t\tt.Fatalf(\"unexpected error %v\", err)\n\t}\n\tif sum.Paid != 3 || sum.PaidCents != 760049 || len(sum.Failed) != 0 {\n\t\tt.Fatalf(\"summary %+v\", sum)\n\t}\n}\n\nfunc TestEmptyRun(t *testing.T) {\n\tsum, err := payroll.NewPayRun(payroll.NewFakeGateway(nil)).Execute(nil)\n\tif err != nil || sum.Paid != 0 {\n\t\tt.Fatalf(\"got %+v, %v\", sum, err)\n\t}\n}\n\nfunc TestMiddleFailureIsReported(t *testing.T) {\n\tg := payroll.NewFakeGateway(map[string]error{\"p2\": payroll.ErrAccountClosed})\n\t_, err := payroll.NewPayRun(g).Execute(batch())\n\tif err == nil {\n\t\tt.Fatal(\"payout p2 failed but Execute returned nil\")\n\t}\n\tif !errors.Is(err, payroll.ErrAccountClosed) {\n\t\tt.Fatalf(\"error %q does not wrap ErrAccountClosed\", err)\n\t}\n}\n\nfunc TestOtherPayoutsStillSent(t *testing.T) {\n\tg := payroll.NewFakeGateway(map[string]error{\"p1\": payroll.ErrGatewayDown})\n\tsum, _ := payroll.NewPayRun(g).Execute(batch())\n\tif got := g.Sent(); !slices.Equal(got, []string{\"p1\", \"p2\", \"p3\"}) {\n\t\tt.Fatalf(\"gateway saw %v, want all three payouts\", got)\n\t}\n\tif sum.Paid != 2 || !slices.Equal(sum.Failed, []string{\"p1\"}) {\n\t\tt.Fatalf(\"summary %+v, want 2 paid and p1 failed\", sum)\n\t}\n}\n\nfunc TestEveryFailureIsReported(t *testing.T) {\n\tg := payroll.NewFakeGateway(map[string]error{\n\t\t\"p1\": payroll.ErrAccountClosed,\n\t\t\"p3\": payroll.ErrLimitExceeded,\n\t})\n\t_, err := payroll.NewPayRun(g).Execute(batch())\n\tif !errors.Is(err, payroll.ErrAccountClosed) || !errors.Is(err, payroll.ErrLimitExceeded) {\n\t\tt.Fatalf(\"error %v must report both the closed account and the exceeded limit\", err)\n\t}\n\tt.Logf(\"error text:\\n%v\", err)\n}\n\nfunc TestErrorNamesTheFailedPayout(t *testing.T) {\n\tg := payroll.NewFakeGateway(map[string]error{\"p3\": payroll.ErrGatewayDown})\n\t_, err := payroll.NewPayRun(g).Execute(batch())\n\tif err == nil || !errors.Is(err, payroll.ErrGatewayDown) {\n\t\tt.Fatalf(\"got %v, want an error wrapping ErrGatewayDown\", err)\n\t}\n\tif !strings.Contains(err.Error(), \"payout p3\") || !strings.Contains(err.Error(), \"DE03\") {\n\t\tt.Fatalf(\"error %q should say which payout and account failed\", err)\n\t}\n}\n\nfunc TestSummaryString(t *testing.T) {\n\tg := payroll.NewFakeGateway(map[string]error{\"p2\": payroll.ErrAccountClosed})\n\tsum, _ := payroll.NewPayRun(g).Execute(batch())\n\tif got, want := sum.String(), \"paid=2 total=4499.99 failed=p2\"; got != want {\n\t\tt.Fatalf(\"got %q, want %q\", got, want)\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.errors.error_propagation",
+    "backend.errors.error_wrapping_and_context"
+  ]
+}

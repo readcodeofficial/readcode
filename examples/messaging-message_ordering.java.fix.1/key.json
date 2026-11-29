@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "subs/Resequencer.java",
+          "content": "package subs;\n\nimport java.util.ArrayList;\nimport java.util.List;\nimport java.util.PriorityQueue;\n\n/** Buffers events that may arrive out of order and hands them back oldest first. */\npublic final class Resequencer {\n    private final PriorityQueue<SubscriptionEvent> buffer =\n            new PriorityQueue<>((a, b) -> Long.compare(a.occurredAtMillis(), b.occurredAtMillis()));\n\n    public void accept(SubscriptionEvent event) {\n        buffer.add(event);\n    }\n\n    /** Removes and returns, in order, every buffered event that occurred at or before the watermark. */\n    public List<SubscriptionEvent> releaseUpTo(long watermarkMillis) {\n        List<SubscriptionEvent> released = new ArrayList<>();\n        while (!buffer.isEmpty() && buffer.peek().occurredAtMillis() <= watermarkMillis) {\n            released.add(buffer.poll());\n        }\n        return released;\n    }\n\n    public int buffered() {\n        return buffer.size();\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "The comparator subtracts two long timestamps and casts the difference to int. When two events are more than about 24.8 days (2^31 milliseconds) apart the difference overflows int and flips sign, so the PriorityQueue believes the later event is the earlier one and releases events in the wrong order. A pause followed a month later by a resume is applied as resume then pause. Long.compare returns the correct ordering for any pair of values, with no overflow."
+  ]
+}

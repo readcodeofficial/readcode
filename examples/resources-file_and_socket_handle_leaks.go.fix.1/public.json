@@ -22,7 +22,6 @@
   ],
   "taxonomyVersion": "0.1.0",
   "concepts": [
-    "backend.resources.file_and_socket_handle_leaks",
-    "backend.errors.error_handling_and_propagation"
+    "backend.resources.file_and_socket_handle_leaks"
   ]
 }

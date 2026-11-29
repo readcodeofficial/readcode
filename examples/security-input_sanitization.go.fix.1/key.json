@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "attachments/store.go",
+          "content": "package attachments\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n\t\"path/filepath\"\n\t\"strings\"\n)\n\nvar (\n\tErrOutsideRoot = errors.New(\"path escapes the attachments directory\")\n\tErrEmptyName   = errors.New(\"empty attachment name\")\n)\n\n// Store reads and writes ticket attachments below a root directory.\ntype Store struct {\n\troot string\n\tfs   FS\n}\n\nfunc NewStore(root string, fs FS) *Store {\n\treturn &Store{root: filepath.Clean(root), fs: fs}\n}\n\n// Resolve maps a client-supplied attachment name to a path under the root.\nfunc (s *Store) Resolve(name string) (string, error) {\n\tif strings.TrimSpace(name) == \"\" {\n\t\treturn \"\", ErrEmptyName\n\t}\n\tp := filepath.Join(s.root, name)\n\tif p != s.root && !strings.HasPrefix(p, s.root+string(filepath.Separator)) {\n\t\treturn \"\", fmt.Errorf(\"%q: %w\", name, ErrOutsideRoot)\n\t}\n\treturn p, nil\n}\n\nfunc (s *Store) Open(name string) ([]byte, error) {\n\tp, err := s.Resolve(name)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn s.fs.ReadFile(p)\n}\n\nfunc (s *Store) Save(name string, data []byte) error {\n\tp, err := s.Resolve(name)\n\tif err != nil {\n\t\treturn err\n\t}\n\treturn s.fs.WriteFile(p, data)\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "resolve joins the root and the user-supplied name (which cleans the dots) and then checks strings.HasPrefix(p, root). A string prefix is not a path-boundary check: with root /srv/attachments, the path /srv/attachments-archive/secret.txt starts with that string and is accepted. The fix requires the resolved path to be the root itself or to start with root plus the path separator, so sibling directories that merely share a name prefix are rejected for both reads and writes."
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "mailer/settings.py",
+          "content": "from dataclasses import dataclass\n\nMAX_PORT = 65535\nTRUE_VALUES = (\"1\", \"true\", \"yes\", \"on\")\nFALSE_VALUES = (\"0\", \"false\", \"no\", \"off\", \"\")\n\n\nclass ConfigError(ValueError):\n    pass\n\n\n@dataclass(frozen=True)\nclass MailSettings:\n    host: str\n    port: int\n    use_tls: bool\n    verify_certs: bool\n    timeout_seconds: float\n    max_batch: int\n    sender: str\n\n\ndef read_flag(env, key, default):\n    raw = env.get(key)\n    if raw is None:\n        return default\n    value = raw.strip().lower()\n    if value in TRUE_VALUES:\n        return True\n    if value in FALSE_VALUES:\n        return False\n    raise ConfigError(f\"{key} must be a boolean, got {raw!r}\")\n\n\ndef read_int(env, key, default, minimum=1, maximum=None):\n    raw = env.get(key)\n    if raw is None:\n        return default\n    try:\n        value = int(raw)\n    except ValueError:\n        raise ConfigError(f\"{key} must be an integer, got {raw!r}\") from None\n    if value < minimum or (maximum is not None and value > maximum):\n        raise ConfigError(f\"{key} is out of range: {value}\")\n    return value\n\n\ndef load_settings(env):\n    host = env.get(\"MAIL_HOST\", \"\").strip()\n    if not host:\n        raise ConfigError(\"MAIL_HOST is required\")\n    try:\n        timeout = float(env.get(\"MAIL_TIMEOUT\", \"10\"))\n    except ValueError:\n        raise ConfigError(\"MAIL_TIMEOUT must be a number\") from None\n    if timeout <= 0:\n        raise ConfigError(\"MAIL_TIMEOUT must be positive\")\n    return MailSettings(\n        host=host,\n        port=read_int(env, \"MAIL_PORT\", 587, maximum=MAX_PORT),\n        use_tls=read_flag(env, \"MAIL_USE_TLS\", True),\n        verify_certs=read_flag(env, \"MAIL_VERIFY_CERTS\", True),\n        timeout_seconds=timeout,\n        max_batch=read_int(env, \"MAIL_MAX_BATCH\", 50, maximum=500),\n        sender=env.get(\"MAIL_SENDER\", \"news@example.com\"),\n    )\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "read_flag() converts the environment string with bool(raw). Every non-empty string is truthy in Python, so \"false\", \"0\", \"no\" and \"off\" all become True, and the only way to switch a boolean off was to set it to an empty string. Environment variables are always strings, so booleans have to be parsed explicitly. The fix normalizes the text and maps known true and false spellings, and raises ConfigError for anything else so a typo such as 'ture' fails at startup instead of silently changing behaviour."
+  ]
+}

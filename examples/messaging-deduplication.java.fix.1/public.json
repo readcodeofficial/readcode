@@ -1,0 +1,29 @@
+{
+  "id": "56843675-eba4-427d-858f-5fdd1c744772",
+  "title": "Warehouse receiving consumer: duplicate deliveries that still change stock",
+  "name": "Receiving consumer dedup",
+  "createdAt": "2026-11-29T02:41:22.215Z",
+  "durationMinutes": 20,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Stock counts drift upwards after broker hiccups. Warehouse staff see the same goods-received message counted twice (or more) whenever the broker redelivers because an ack was lost, and the consumer has a deduplication set that should prevent exactly that. Repeats published twice by the producer with identical content are filtered fine. Fix ReceivingConsumer.java so the tests pass.",
+      "editable": [
+        "receiving/ReceivingConsumer.java"
+      ],
+      "tests": [
+        {
+          "path": "receiving/ReceivingConsumerTest.java",
+          "content": "package receiving;\n\nimport static readcode.Assert.*;\n\npublic class ReceivingConsumerTest {\n    private MessageBroker broker;\n    private StockLedger ledger;\n    private ReceivingConsumer consumer;\n\n    public void setUp() {\n        broker = new MessageBroker();\n        ledger = new StockLedger();\n        consumer = new ReceivingConsumer(ledger);\n    }\n\n    public void testSingleMessageIsApplied() {\n        broker.publish(\"m-1\", \"bolt-m6\", 100);\n        assertEquals(1L, consumer.drain(broker));\n        assertEquals(100L, ledger.onHand(\"bolt-m6\"));\n    }\n\n    public void testDistinctMessagesAccumulate() {\n        broker.publish(\"m-1\", \"bolt-m6\", 100);\n        broker.publish(\"m-2\", \"bolt-m6\", 40);\n        broker.publish(\"m-3\", \"nut-m6\", 10);\n        assertEquals(3L, consumer.drain(broker));\n        assertEquals(140L, ledger.onHand(\"bolt-m6\"));\n        assertEquals(10L, ledger.onHand(\"nut-m6\"));\n    }\n\n    public void testProducerRetryWithSameIdIsIgnored() {\n        broker.publish(\"m-1\", \"bolt-m6\", 100);\n        broker.publish(\"m-1\", \"bolt-m6\", 100);\n        assertEquals(1L, consumer.drain(broker));\n        assertEquals(100L, ledger.onHand(\"bolt-m6\"));\n    }\n\n    public void testRedeliveryAfterMissingAckIsIgnored() {\n        broker.publish(\"m-1\", \"bolt-m6\", 100);\n        Delivery first = broker.poll();\n        assertTrue(consumer.handle(first));\n        broker.redeliverUnacked();\n        int applied = consumer.drain(broker);\n        System.out.println(\"applied on redelivery: \" + applied + \", on hand: \" + ledger.onHand(\"bolt-m6\"));\n        assertEquals(0L, applied, \"a redelivered message must not be applied again\");\n        assertEquals(100L, ledger.onHand(\"bolt-m6\"));\n    }\n\n    public void testRedeliveryOfSeveralMessagesKeepsTotalsExact() {\n        broker.publish(\"m-1\", \"bolt-m6\", 100);\n        broker.publish(\"m-2\", \"nut-m6\", 25);\n        consumer.handle(broker.poll());\n        consumer.handle(broker.poll());\n        broker.redeliverUnacked();\n        assertEquals(2L, broker.pending());\n        consumer.drain(broker);\n        assertEquals(100L, ledger.onHand(\"bolt-m6\"));\n        assertEquals(25L, ledger.onHand(\"nut-m6\"));\n    }\n\n    public void testRedeliveredMessageStillReachesConsumerIfNeverProcessed() {\n        broker.publish(\"m-1\", \"bolt-m6\", 100);\n        broker.poll();\n        broker.redeliverUnacked();\n        assertEquals(1L, consumer.drain(broker), \"the first attempt crashed before processing, so this one must apply\");\n        assertEquals(100L, ledger.onHand(\"bolt-m6\"));\n    }\n\n    public void testUnknownSkuHasNoStock() {\n        assertEquals(0L, ledger.onHand(\"washer\"));\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.messaging.deduplication",
+    "backend.messaging.at_least_once_delivery",
+    "backend.messaging.queues_and_consumers"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "claims/ClaimController.java",
+          "content": "package claims;\n\nimport java.util.NoSuchElementException;\nimport java.util.Optional;\n\npublic class ClaimController {\n\n    public record Response(int status, String body) {}\n\n    private final ClaimService service;\n    private final ClaimRepository repository;\n\n    public ClaimController(ClaimService service, ClaimRepository repository) {\n        this.service = service;\n        this.repository = repository;\n    }\n\n    public Response get(String claimId) {\n        Optional<Claim> found = repository.find(claimId);\n        if (found.isEmpty()) {\n            return new Response(404, \"no claim \" + claimId);\n        }\n        Claim claim = found.get();\n        return new Response(200, claim.id() + \":\" + claim.status());\n    }\n\n    public Response approve(String claimId, long adjusterLimitCents) {\n        try {\n            Claim claim = service.approve(claimId, adjusterLimitCents);\n            return new Response(200, claim.id() + \":\" + claim.status());\n        } catch (RuntimeException e) {\n            return error(e);\n        }\n    }\n\n    public Response reject(String claimId, String reason) {\n        try {\n            Claim claim = service.reject(claimId, reason);\n            return new Response(200, claim.id() + \":\" + claim.status());\n        } catch (RuntimeException e) {\n            return error(e);\n        }\n    }\n\n    private Response error(RuntimeException e) {\n        if (e instanceof NoSuchElementException) {\n            return new Response(404, e.getMessage());\n        }\n        if (e instanceof IllegalStateException) {\n            return new Response(409, e.getMessage());\n        }\n        if (e instanceof ClaimService.LimitExceededException) {\n            return new Response(403, e.getMessage());\n        }\n        throw e;\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "ClaimController.approve duplicates a slice of the business rules (the status check) and then mutates the entity and saves it straight through the repository, so the service layer's authority-limit check and policy-holder notification never run. reject already goes through ClaimService, which is why it behaves. The controller should only translate HTTP concerns: delegate to ClaimService.approve and map its exceptions to 404, 409 and 403 responses. Keeping the rules in one layer means every entry point (endpoint, batch tool) enforces them identically."
+  ]
+}

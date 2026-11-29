@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "throttle/limiter.go",
+          "content": "package throttle\n\nimport (\n\t\"sync\"\n\t\"time\"\n)\n\ntype bucket struct {\n\ttokens int64\n\tlast   time.Time\n}\n\n// Limiter is a per-key token bucket: it holds up to burst tokens and earns\n// one more every interval. Each allowed call spends one token.\ntype Limiter struct {\n\tmu       sync.Mutex\n\tclock    Clock\n\tinterval time.Duration\n\tburst    int64\n\tbuckets  map[string]*bucket\n}\n\n// NewLimiter allows perSecond calls per second on average, with bursts of up\n// to burst calls.\nfunc NewLimiter(perSecond int, burst int64, clock Clock) *Limiter {\n\treturn &Limiter{\n\t\tclock:    clock,\n\t\tinterval: time.Second / time.Duration(perSecond),\n\t\tburst:    burst,\n\t\tbuckets:  make(map[string]*bucket),\n\t}\n}\n\n// Allow spends a token for key. When none is left it reports how long the\n// caller should wait before the next token is earned.\nfunc (l *Limiter) Allow(key string) (bool, time.Duration) {\n\tl.mu.Lock()\n\tdefer l.mu.Unlock()\n\n\tnow := l.clock.Now()\n\tb, ok := l.buckets[key]\n\tif !ok {\n\t\tb = &bucket{tokens: l.burst, last: now}\n\t\tl.buckets[key] = b\n\t}\n\n\tif b.tokens >= l.burst {\n\t\tb.last = now\n\t}\n\tif gained := int64(now.Sub(b.last) / l.interval); gained > 0 {\n\t\tb.tokens = min(l.burst, b.tokens+gained)\n\t\tb.last = b.last.Add(time.Duration(gained) * l.interval)\n\t}\n\n\tif b.tokens == 0 {\n\t\treturn false, l.interval - now.Sub(b.last)\n\t}\n\tb.tokens--\n\treturn true, 0\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "Allow converts elapsed time into whole tokens with integer division but then moves b.last to now on every call, discarding the fractional interval that has already passed. A client calling every 200ms against a 500ms interval always sees 200ms elapsed, earns zero tokens, and resets its clock, so it starves forever; the same reset makes Retry-After always a full interval. The fix only advances last by the time actually converted into tokens (gained times the interval), so partial progress carries over, and it resets last to now when the bucket is already full so an idle client does not bank extra credit beyond the burst."
+  ]
+}

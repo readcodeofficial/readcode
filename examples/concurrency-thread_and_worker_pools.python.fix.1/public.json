@@ -23,7 +23,6 @@
   "taxonomyVersion": "0.1.0",
   "concepts": [
     "backend.concurrency.thread_and_worker_pools",
-    "backend.concurrency.futures_and_promises",
     "backend.integrations.third_party_adapters"
   ]
 }

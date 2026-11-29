@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "loyalty/LoyaltyService.java",
+          "content": "package loyalty;\n\nimport java.util.Map;\nimport java.util.NoSuchElementException;\nimport java.util.concurrent.ConcurrentHashMap;\n\npublic final class LoyaltyService {\n    private final AccountStore store;\n    private final Map<String, LoyaltyAccount> cache = new ConcurrentHashMap<>();\n\n    public LoyaltyService(AccountStore store) {\n        this.store = store;\n    }\n\n    public LoyaltyAccount get(String id) {\n        LoyaltyAccount cached = cache.get(id);\n        if (cached != null) {\n            return cached;\n        }\n        LoyaltyAccount loaded = store.load(id);\n        if (loaded == null) {\n            throw new NoSuchElementException(\"no loyalty account \" + id);\n        }\n        cache.put(id, loaded);\n        return loaded;\n    }\n\n    public LoyaltyAccount earn(String id, int points) {\n        if (points <= 0) {\n            throw new IllegalArgumentException(\"points must be positive\");\n        }\n        LoyaltyAccount current = get(id);\n        int total = current.points() + points;\n        LoyaltyAccount updated = new LoyaltyAccount(id, total, tierFor(total));\n        store.save(updated);\n        cache.put(id, updated);\n        return updated;\n    }\n\n    public LoyaltyAccount redeem(String id, int points) {\n        LoyaltyAccount current = get(id);\n        if (points <= 0 || points > current.points()) {\n            throw new IllegalArgumentException(\"cannot redeem \" + points + \" of \" + current.points() + \" points\");\n        }\n        int total = current.points() - points;\n        LoyaltyAccount updated = new LoyaltyAccount(id, total, tierFor(total));\n        store.save(updated);\n        cache.put(id, updated);\n        return updated;\n    }\n\n    static String tierFor(int points) {\n        if (points >= 5_000) {\n            return \"GOLD\";\n        }\n        if (points >= 1_000) {\n            return \"SILVER\";\n        }\n        return \"BASIC\";\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "earn() writes the new balance into the cache before calling store.save(). When the database is unavailable save() throws, but the cache already holds the higher balance, so the app shows and serves points that were never persisted and that disappear after a restart. redeem() already persists first. Saving to the store first and updating the cache only after the save succeeds keeps the cache from ever being ahead of the source of truth."
+  ]
+}

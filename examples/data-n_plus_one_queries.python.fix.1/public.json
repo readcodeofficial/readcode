@@ -1,0 +1,29 @@
+{
+  "id": "3e2a9bf8-f684-4604-86a7-b57cb39cab8b",
+  "title": "Order history endpoint for a web shop: slow for customers with many orders",
+  "name": "Order history queries",
+  "createdAt": "2026-11-29T02:37:30.748Z",
+  "durationMinutes": 18,
+  "language": "Python",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "The \"My orders\" page is fast for new customers but takes seconds for customers with a long history, and the database CPU graph spikes whenever they open it. The page content is correct, so nobody noticed until the query log was inspected: the number of SELECTs per request grows with the number of orders shown. Fix shop/repo.py so the tests pass.",
+      "editable": [
+        "shop/repo.py"
+      ],
+      "tests": [
+        {
+          "path": "test_history.py",
+          "content": "import unittest\r\n\r\nfrom shop.db import QueryLog, connect\r\nfrom shop.repo import OrderRepo\r\nfrom shop.service import OrderHistory\r\n\r\n\r\ndef seed(conn, customer, n_orders):\r\n    repo = OrderRepo(conn)\r\n    for i in range(n_orders):\r\n        repo.place(\r\n            customer,\r\n            f\"2025-03-{i % 28 + 1:02d}\",\r\n            [(\"sku-a\", 1, 500), (\"sku-b\", i % 3 + 1, 250)],\r\n        )\r\n    return repo\r\n\r\n\r\nclass HistoryTest(unittest.TestCase):\r\n    def setUp(self):\r\n        self.conn = connect()\r\n        self.log = QueryLog(self.conn)\r\n\r\n    def test_history_has_totals_per_order(self):\r\n        repo = seed(self.conn, \"dana\", 3)\r\n        repo.place(\"dana\", \"2025-04-01\", [(\"sku-z\", 2, 1000)])\r\n        history = OrderHistory(self.conn).for_customer(\"dana\")\r\n        self.assertEqual([h[\"id\"] for h in history], [4, 3, 2, 1])\r\n        self.assertEqual(history[0][\"total_cents\"], 2000)\r\n        self.assertEqual(history[0][\"lines\"], 1)\r\n        self.assertEqual(history[1][\"total_cents\"], 500 + 3 * 250)\r\n\r\n    def test_other_customers_orders_are_excluded(self):\r\n        seed(self.conn, \"dana\", 2)\r\n        seed(self.conn, \"eli\", 3)\r\n        self.assertEqual(len(OrderHistory(self.conn).for_customer(\"eli\")), 3)\r\n\r\n    def test_limit_keeps_the_newest_orders(self):\r\n        seed(self.conn, \"dana\", 10)\r\n        history = OrderHistory(self.conn).for_customer(\"dana\", limit=4)\r\n        self.assertEqual([h[\"id\"] for h in history], [10, 9, 8, 7])\r\n\r\n    def test_order_without_items_has_empty_list(self):\r\n        self.conn.execute(\"INSERT INTO orders (customer, placed_on) VALUES ('dana', '2025-01-01')\")\r\n        orders = OrderRepo(self.conn).orders_with_items(\"dana\")\r\n        self.assertEqual(orders[0][\"items\"], [])\r\n\r\n    def test_query_count_for_a_page_of_orders(self):\r\n        seed(self.conn, \"dana\", 25)\r\n        self.log.clear()\r\n        OrderHistory(self.conn).for_customer(\"dana\", limit=25)\r\n        n = len(self.log.selects())\r\n        print(\"SELECT statements for 25 orders:\", n)\r\n        self.assertLessEqual(n, 2, f\"expected at most 2 SELECTs for 25 orders, got {n}\")\r\n\r\n    def test_query_count_does_not_grow_with_orders(self):\r\n        seed(self.conn, \"dana\", 5)\r\n        self.log.clear()\r\n        OrderHistory(self.conn).for_customer(\"dana\")\r\n        few = len(self.log.selects())\r\n        seed(self.conn, \"eli\", 40)\r\n        self.log.clear()\r\n        OrderHistory(self.conn).for_customer(\"eli\", limit=40)\r\n        many = len(self.log.selects())\r\n        self.assertEqual(few, many, f\"5 orders took {few} SELECTs but 40 orders took {many}\")\r\n\r\n    def test_lifetime_spend(self):\r\n        seed(self.conn, \"dana\", 3)\r\n        self.assertEqual(OrderHistory(self.conn).lifetime_spend(\"dana\"), 750 + 1000 + 1250)\r\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.data.n_plus_one_queries",
+    "backend.data.orm_pitfalls",
+    "backend.performance.profiling_and_hot_paths"
+  ]
+}

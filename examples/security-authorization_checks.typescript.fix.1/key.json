@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "tracker/policy.ts",
+          "content": "import type { Action, Clock, ResourceRef, User } from \"./model.ts\";\r\nimport { DECISION_TTL_MS, PROJECT_ROLE_ACTIONS, SHARE_LEVEL_ACTIONS } from \"./model.ts\";\r\nimport type { Store } from \"./store.ts\";\r\n\r\ninterface Decision {\r\n  allowed: boolean;\r\n  at: number;\r\n}\r\n\r\nexport class Policy {\r\n  private store: Store;\r\n  private clock: Clock;\r\n  private cache = new Map<string, Decision>();\r\n\r\n  constructor(store: Store, clock: Clock) {\r\n    this.store = store;\r\n    this.clock = clock;\r\n  }\r\n\r\n  can(user: User, action: Action, ref: ResourceRef): boolean {\r\n    const key = this.cacheKey(user, action, ref);\r\n    const hit = this.cache.get(key);\r\n    if (hit && this.clock() - hit.at < DECISION_TTL_MS) {\r\n      return hit.allowed;\r\n    }\r\n    const allowed = this.evaluate(user, action, ref);\r\n    this.cache.set(key, { allowed, at: this.clock() });\r\n    return allowed;\r\n  }\r\n\r\n  invalidateUser(userId: string): void {\r\n    for (const key of [...this.cache.keys()]) {\r\n      if (key.startsWith(`${userId}|`)) this.cache.delete(key);\r\n    }\r\n  }\r\n\r\n  private cacheKey(user: User, action: Action, ref: ResourceRef): string {\r\n    return `${user.id}|${action}|${ref.kind}|${ref.id}`;\r\n  }\r\n\r\n  private evaluate(user: User, action: Action, ref: ResourceRef): boolean {\r\n    if (user.disabled) return false;\r\n    if (user.tenantId !== ref.tenantId) return false;\r\n    if (user.tenantRole === \"tenant_admin\") return true;\r\n    if (ref.ownerId === user.id) return true;\r\n\r\n    const role = this.store.memberRole(ref.projectId, user.id);\r\n    if (role && PROJECT_ROLE_ACTIONS[role].includes(action)) return true;\r\n\r\n    if (ref.documentId !== null) {\r\n      const grant = this.store.activeShare(user.id, ref.documentId, this.clock());\r\n      if (grant && SHARE_LEVEL_ACTIONS[grant.level].includes(action)) return true;\r\n    }\r\n    return false;\r\n  }\r\n}\r\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "Policy.can memoizes decisions, but the cache key identifies the resource only by kind, tenant and project, not by its id. Decisions that depend on the individual resource (a per-document share grant, or ownership of a single comment) are therefore reused for every other resource of the same kind in the project: once the guest has read the shared document, the cached 'allowed' answers for the sibling document, and a viewer who deleted their own comment may delete anyone's. Handlers, sharing and the store all pass correct data, and invalidateUser only runs on grants and revocations, so the stale decision is never evicted. Keying on the resource id (user, action, kind, id) makes each cached decision apply to exactly the resource it was computed for."
+  ]
+}

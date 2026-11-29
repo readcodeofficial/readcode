@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "payroll/payrun.go",
+          "content": "package payroll\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n)\n\n// PayRun sends a batch of payouts through the bank gateway. One failed\n// payout must not stop the others from being paid.\ntype PayRun struct {\n\tgateway Gateway\n}\n\nfunc NewPayRun(g Gateway) *PayRun {\n\treturn &PayRun{gateway: g}\n}\n\n// Execute pays every payout and reports what happened. The returned error\n// is non-nil when any payout failed, and says which ones.\nfunc (p *PayRun) Execute(payouts []Payout) (Summary, error) {\n\tvar sum Summary\n\tvar errs []error\n\tfor _, po := range payouts {\n\t\tif err := p.gateway.Send(po); err != nil {\n\t\t\tsum.Failed = append(sum.Failed, po.ID)\n\t\t\terrs = append(errs, fmt.Errorf(\"payout %s to %s: %w\", po.ID, po.Account, err))\n\t\t\tcontinue\n\t\t}\n\t\tsum.Paid++\n\t\tsum.PaidCents += po.Cents\n\t}\n\treturn sum, errors.Join(errs...)\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "Execute reuses a single err variable that every Send overwrites, and returns it after the loop. Only the result of the last payout survives: a failure in the middle of the batch is overwritten by the next successful Send, so the function returns nil even though some payouts failed, and an error from the last payout carries no hint about which payout it belongs to. The fix keeps going after a failure as before, but wraps each error with the payout and account (%w) and collects them in a slice, returning errors.Join of all of them, so errors.Is still finds each cause and the message names every failed payout."
+  ]
+}

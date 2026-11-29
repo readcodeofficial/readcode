@@ -1,0 +1,28 @@
+{
+  "id": "970dfb0e-23bc-4d28-adff-7095905dd540",
+  "title": "Warehouse stock transfers: a failed move that poisons the next one",
+  "name": "Stock transfer cleanup",
+  "createdAt": "2026-11-29T02:39:23.580Z",
+  "durationMinutes": 19,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Ops reports that after one stock transfer is rejected (for example 'insufficient stock'), every later transfer touching the same warehouse fails with 'warehouse locked by another transaction' until we restart the service. Successful transfers are fine, and the numbers in the database are never wrong. Fix transfer/mover.go so the tests pass.",
+      "editable": [
+        "transfer/mover.go"
+      ],
+      "tests": [
+        {
+          "path": "transfer_test.go",
+          "content": "package tests\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n\t\"testing\"\n\n\t\"exercise/src/transfer\"\n)\n\nfunc newMover() *transfer.Mover {\n\treturn &transfer.Mover{Store: transfer.NewStore(map[string]map[string]int{\n\t\t\"east\": {\"widget\": 10, \"gadget\": 4},\n\t\t\"west\": {\"widget\": 1},\n\t})}\n}\n\nfunc TestMoveUpdatesBothWarehouses(t *testing.T) {\n\tm := newMover()\n\tif err := m.Move(transfer.Move{From: \"east\", To: \"west\", SKU: \"widget\", Qty: 4}); err != nil {\n\t\tt.Fatal(err)\n\t}\n\tif e, w := m.Store.Quantity(\"east\", \"widget\"), m.Store.Quantity(\"west\", \"widget\"); e != 6 || w != 5 {\n\t\tt.Fatalf(\"east=%d west=%d, want 6 and 5\", e, w)\n\t}\n\tif m.Store.OpenTx() != 0 {\n\t\tt.Fatalf(\"%d transactions left open after a successful move\", m.Store.OpenTx())\n\t}\n}\n\nfunc TestInsufficientStockLeavesNoOpenTransaction(t *testing.T) {\n\tm := newMover()\n\terr := m.Move(transfer.Move{From: \"west\", To: \"east\", SKU: \"widget\", Qty: 5})\n\tif !errors.Is(err, transfer.ErrInsufficient) {\n\t\tt.Fatalf(\"want ErrInsufficient, got %v\", err)\n\t}\n\tif n := m.Store.OpenTx(); n != 0 {\n\t\tt.Fatalf(\"%d transactions left open after a rejected move\", n)\n\t}\n\tif m.Store.Quantity(\"west\", \"widget\") != 1 {\n\t\tt.Fatalf(\"stock changed by a rejected move\")\n\t}\n}\n\nfunc TestUnknownDestinationReleasesSourceWarehouse(t *testing.T) {\n\tm := newMover()\n\terr := m.Move(transfer.Move{From: \"east\", To: \"mars\", SKU: \"gadget\", Qty: 1})\n\tif !errors.Is(err, transfer.ErrUnknownWarehouse) {\n\t\tt.Fatalf(\"want ErrUnknownWarehouse, got %v\", err)\n\t}\n\tif n := m.Store.OpenTx(); n != 0 {\n\t\tt.Fatalf(\"%d transactions left open\", n)\n\t}\n\tif m.Store.Quantity(\"east\", \"gadget\") != 4 {\n\t\tt.Fatalf(\"source stock changed although the move failed\")\n\t}\n}\n\nfunc TestTransferAfterAFailureIsNotBlocked(t *testing.T) {\n\tm := newMover()\n\t_ = m.Move(transfer.Move{From: \"east\", To: \"west\", SKU: \"gadget\", Qty: 99})\n\terr := m.Move(transfer.Move{From: \"east\", To: \"west\", SKU: \"widget\", Qty: 2})\n\tif err != nil {\n\t\tt.Fatalf(\"a transfer after a rejected one must succeed, got: %v\", err)\n\t}\n}\n\nfunc TestBatchContinuesPastFailuresAndReportsThem(t *testing.T) {\n\tm := newMover()\n\tres := m.Apply([]transfer.Move{\n\t\t{From: \"east\", To: \"west\", SKU: \"widget\", Qty: 3},\n\t\t{From: \"west\", To: \"east\", SKU: \"gadget\", Qty: 1},\n\t\t{From: \"east\", To: \"west\", SKU: \"gadget\", Qty: 2},\n\t\t{From: \"east\", To: \"west\", SKU: \"widget\", Qty: 1},\n\t})\n\tfmt.Println(\"batch:\", res.Summary())\n\tfor _, err := range res.Failed {\n\t\tfmt.Println(\"  failed:\", err)\n\t}\n\tif res.Done != 3 || len(res.Failed) != 1 {\n\t\tt.Fatalf(\"want 3 done and 1 failed, got %s\", res.Summary())\n\t}\n\tif m.Store.Quantity(\"east\", \"widget\") != 6 || m.Store.Quantity(\"west\", \"gadget\") != 2 {\n\t\tt.Fatalf(\"stock after batch is wrong\")\n\t}\n}\n\nfunc TestInvalidQuantityIsRejectedUpFront(t *testing.T) {\n\tm := newMover()\n\tif err := m.Move(transfer.Move{From: \"east\", To: \"west\", SKU: \"widget\", Qty: 0}); !errors.Is(err, transfer.ErrBadQuantity) {\n\t\tt.Fatalf(\"want ErrBadQuantity, got %v\", err)\n\t}\n\tif m.Store.OpenTx() != 0 {\n\t\tt.Fatalf(\"no transaction should have been started\")\n\t}\n}\n\nfunc TestConcurrentTransactionStillBlocksWhileOpen(t *testing.T) {\n\tm := newMover()\n\ttx := m.Store.Begin()\n\tif err := tx.Debit(\"east\", \"widget\", 1); err != nil {\n\t\tt.Fatal(err)\n\t}\n\terr := m.Move(transfer.Move{From: \"east\", To: \"west\", SKU: \"widget\", Qty: 1})\n\tif !errors.Is(err, transfer.ErrLocked) {\n\t\tt.Fatalf(\"want ErrLocked while another transaction is open, got %v\", err)\n\t}\n\ttx.Rollback()\n\tif err := m.Move(transfer.Move{From: \"east\", To: \"west\", SKU: \"widget\", Qty: 1}); err != nil {\n\t\tt.Fatalf(\"after the other transaction ended: %v\", err)\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.errors.cleanup_on_error_paths",
+    "backend.data.transactions_and_isolation_levels"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "config/load.go",
+          "content": "package config\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n)\n\n// Load builds the effective configuration: built-in defaults, then the JSON\n// file (if any), then environment overrides. The result is validated.\nfunc Load(file []byte, env map[string]string) (Config, error) {\n\tcfg := Defaults()\n\tif len(file) > 0 {\n\t\tif err := json.Unmarshal(file, &cfg); err != nil {\n\t\t\treturn Config{}, fmt.Errorf(\"parse config file: %w\", err)\n\t\t}\n\t}\n\tif err := applyEnv(&cfg, env); err != nil {\n\t\treturn Config{}, err\n\t}\n\tif err := cfg.Validate(); err != nil {\n\t\treturn Config{}, err\n\t}\n\treturn cfg, nil\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "Load decodes the file into a zero Config and then runs applyDefaults, which treats every zero value as not set. An explicit maxRetries of 0 (or timeoutSeconds of 0, which should fail validation) is indistinguishable from a missing key and is replaced by the default, and signPayloads, which applyDefaults does not know about, ends up false whenever the file omits it. Starting from Defaults() and letting encoding/json overwrite only the keys present in the file keeps missing keys at their defaults and honours explicit zeros. The environment layer still runs afterwards, so precedence is unchanged."
+  ]
+}

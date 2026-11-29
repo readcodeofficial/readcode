@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "catalog/ProductCache.java",
+          "content": "package catalog;\n\nimport java.util.Map;\nimport java.util.Optional;\nimport java.util.concurrent.ConcurrentHashMap;\n\npublic final class ProductCache {\n    private final Map<CacheKey, Product> entries = new ConcurrentHashMap<>();\n    private final ProductRepository repository;\n\n    public ProductCache(ProductRepository repository) {\n        this.repository = repository;\n    }\n\n    public Optional<Product> get(String sku, String locale) {\n        CacheKey key = new CacheKey(sku, locale);\n        Product cached = entries.get(key);\n        if (cached != null) {\n            return Optional.of(cached);\n        }\n        Optional<Product> loaded = repository.find(sku, locale);\n        loaded.ifPresent(product -> entries.put(key, product));\n        return loaded;\n    }\n\n    /** Drops every cached variant of the product. */\n    public void invalidate(String sku) {\n        entries.keySet().removeIf(key -> key.sku().equals(sku));\n    }\n\n    public void invalidateAll() {\n        entries.clear();\n    }\n\n    public int size() {\n        return entries.size();\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "The cache is keyed by CacheKey(sku, locale), but invalidate() calls entries.remove(sku) with a plain String. Map.remove takes an Object, so it compiles, silently finds no matching key, and removes nothing; every price or name change therefore leaves the stale entries in place. Removing every key whose sku matches (across all locales) actually evicts the product, and the next read reloads it from the repository."
+  ]
+}

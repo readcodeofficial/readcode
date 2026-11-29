@@ -1,0 +1,28 @@
+{
+  "id": "506cbb30-b528-4e51-b755-53b1e52c7cd0",
+  "title": "Insurance claim approval endpoint and the layers behind it",
+  "name": "Claim approval controller",
+  "createdAt": "2026-11-29T02:38:22.404Z",
+  "durationMinutes": 19,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Claims team reports two problems since the new approval endpoint shipped: adjusters can approve claims far above their authority limit, and policy holders no longer get the approval email, although the rejection endpoint still sends one. Approvals through the older batch tool behave correctly. Fix ClaimController.java so the tests pass.",
+      "editable": [
+        "claims/ClaimController.java"
+      ],
+      "tests": [
+        {
+          "path": "claims/ClaimTest.java",
+          "content": "package claims;\n\nimport static readcode.Assert.*;\n\nimport java.util.ArrayList;\nimport java.util.List;\n\npublic class ClaimTest {\n\n    private InMemoryClaimRepository repository;\n    private List<String> sent;\n    private ClaimController controller;\n\n    public void setUp() {\n        repository = new InMemoryClaimRepository();\n        sent = new ArrayList<>();\n        repository.save(new Claim(\"c1\", \"ann\", 120_000));\n        repository.save(new Claim(\"c2\", \"bob\", 900_000));\n        Claim closed = new Claim(\"c3\", \"cy\", 50_000);\n        closed.setStatus(Claim.Status.REJECTED);\n        repository.save(closed);\n        ClaimService service = new ClaimService(repository, (to, msg) -> sent.add(to + \": \" + msg));\n        controller = new ClaimController(service, repository);\n    }\n\n    public void testApproveWithinLimit() {\n        ClaimController.Response response = controller.approve(\"c1\", 500_000);\n        assertEquals(200, response.status());\n        assertEquals(\"c1:APPROVED\", response.body());\n        assertEquals(Claim.Status.APPROVED, repository.find(\"c1\").get().status());\n    }\n\n    public void testApprovalNotifiesPolicyHolder() {\n        controller.approve(\"c1\", 500_000);\n        System.out.println(\"notifications: \" + sent);\n        assertEquals(1, sent.size(), \"exactly one notification expected\");\n        assertTrue(sent.get(0).startsWith(\"ann:\"), \"the policy holder must be notified\");\n    }\n\n    public void testApprovalAboveAdjusterLimitIsForbidden() {\n        ClaimController.Response response = controller.approve(\"c2\", 500_000);\n        assertEquals(403, response.status(), \"900000 is above the 500000 limit\");\n        assertEquals(Claim.Status.SUBMITTED, repository.find(\"c2\").get().status(), \"claim must stay submitted\");\n        assertTrue(sent.isEmpty(), \"no notification for a refused approval\");\n    }\n\n    public void testAlreadyClosedClaimConflicts() {\n        assertEquals(409, controller.approve(\"c3\", 500_000).status());\n    }\n\n    public void testUnknownClaimIsNotFound() {\n        assertEquals(404, controller.approve(\"nope\", 500_000).status());\n    }\n\n    public void testRejectGoesThroughService() {\n        ClaimController.Response response = controller.reject(\"c1\", \"duplicate\");\n        assertEquals(200, response.status());\n        assertEquals(1, sent.size());\n        assertEquals(\"c1:REJECTED\", controller.get(\"c1\").body());\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.design.layering",
+    "backend.design.coupling_and_cohesion"
+  ]
+}

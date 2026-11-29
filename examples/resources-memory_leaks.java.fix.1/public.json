@@ -1,0 +1,27 @@
+{
+  "id": "cf7cd20e-a08b-401b-a5a7-65d060354b1e",
+  "title": "Parcel tracking feed: listeners that outlive the pages that registered them",
+  "name": "Tracking listener leak",
+  "createdAt": "2026-11-29T02:43:35.303Z",
+  "durationMinutes": 20,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "The tracking service's heap grows steadily during the day and drops only on restart. A heap dump shows hundreds of thousands of closed TrackingPage objects reachable from the position feed, and customers who closed the page still cost CPU on every courier update. Fix PositionFeed so the tests pass.",
+      "editable": [
+        "courier/PositionFeed.java"
+      ],
+      "tests": [
+        {
+          "path": "courier/PositionFeedTest.java",
+          "content": "package courier;\n\nimport static readcode.Assert.*;\n\nimport java.util.ArrayList;\nimport java.util.List;\nimport java.util.function.Consumer;\n\npublic class PositionFeedTest {\n    private PositionFeed feed;\n\n    public void setUp() {\n        feed = new PositionFeed();\n    }\n\n    public void testSubscriberReceivesItsCouriersPositions() {\n        TrackingPage page = new TrackingPage(feed, \"c1\");\n        feed.publish(new Position(\"c1\", 1.0, 2.0));\n        feed.publish(new Position(\"c2\", 9.0, 9.0));\n        assertEquals(new Position(\"c1\", 1.0, 2.0), page.lastPosition());\n    }\n\n    public void testClosedPageStopsReceivingUpdates() {\n        TrackingPage page = new TrackingPage(feed, \"c1\");\n        feed.publish(new Position(\"c1\", 1.0, 1.0));\n        page.close();\n        feed.publish(new Position(\"c1\", 5.0, 5.0));\n        assertEquals(new Position(\"c1\", 1.0, 1.0), page.lastPosition(), \"a closed page must not be updated\");\n    }\n\n    public void testClosingAPageReleasesItsListener() {\n        TrackingPage page = new TrackingPage(feed, \"c1\");\n        assertEquals(1, feed.listenerCount());\n        page.close();\n        assertEquals(0, feed.listenerCount(), \"the feed still holds the closed page\");\n    }\n\n    public void testOpeningAndClosingManyPagesDoesNotAccumulateListeners() {\n        TrackingService service = new TrackingService(feed);\n        for (int i = 0; i < 500; i++) {\n            service.open(\"session-\" + i, \"c\" + (i % 5));\n            service.close(\"session-\" + i);\n        }\n        System.out.println(\"sessions=\" + service.openSessions() + \" listeners still held by the feed=\" + feed.listenerCount());\n        assertEquals(0, service.openSessions());\n        assertEquals(0, feed.listenerCount());\n    }\n\n    public void testClosingOnePageKeepsTheOthersOnTheSameCourier() {\n        TrackingPage a = new TrackingPage(feed, \"c1\");\n        TrackingPage b = new TrackingPage(feed, \"c1\");\n        a.close();\n        feed.publish(new Position(\"c1\", 3.0, 4.0));\n        assertEquals(null, a.lastPosition(), \"closed page a received an update\");\n        assertEquals(new Position(\"c1\", 3.0, 4.0), b.lastPosition());\n        assertEquals(1, feed.listenerCount());\n    }\n\n    public void testFailingListenerDoesNotStopTheOthers() {\n        List<Position> seen = new ArrayList<>();\n        Consumer<Position> bad = p -> {\n            throw new IllegalStateException(\"boom\");\n        };\n        feed.subscribe(\"c1\", bad);\n        feed.subscribe(\"c1\", seen::add);\n        feed.publish(new Position(\"c1\", 1.0, 1.0));\n        assertEquals(1, seen.size());\n        assertEquals(1, feed.errorCount());\n    }\n\n    public void testReopeningASessionReplacesItsPage() {\n        TrackingService service = new TrackingService(feed);\n        service.open(\"s1\", \"c1\");\n        service.open(\"s1\", \"c2\");\n        assertEquals(1, service.openSessions());\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.resources.memory_leaks"
+  ]
+}

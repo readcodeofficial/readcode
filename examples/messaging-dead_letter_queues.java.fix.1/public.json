@@ -1,0 +1,28 @@
+{
+  "id": "53fbe5b3-13a7-45ba-abc5-ea91a2be2527",
+  "title": "Refund worker: retrying failed messages and parking the ones that can never succeed",
+  "name": "Refund dead letters",
+  "createdAt": "2026-11-29T02:41:08.918Z",
+  "durationMinutes": 20,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "The refund consumer stopped processing refunds on Tuesday and the queue depth kept growing. The log shows a NumberFormatException for one message from a partner integration, and every restart of the worker dies on the same message. Provider timeouts are retried and eventually parked in the dead-letter queue as designed. Fix RefundWorker so the tests pass.",
+      "editable": [
+        "billing/RefundWorker.java"
+      ],
+      "tests": [
+        {
+          "path": "billing/RefundWorkerTest.java",
+          "content": "package billing;\n\nimport static readcode.Assert.*;\n\nimport java.io.IOException;\nimport java.util.ArrayList;\nimport java.util.List;\n\npublic class RefundWorkerTest {\n    private Broker broker;\n    private final List<String> refunds = new ArrayList<>();\n    private int gatewayFailures;\n    private RefundWorker worker;\n\n    public void setUp() {\n        broker = new Broker();\n        gatewayFailures = 0;\n        worker = new RefundWorker(broker, (orderId, cents) -> {\n            if (gatewayFailures > 0) {\n                gatewayFailures--;\n                throw new IOException(\"gateway timeout\");\n            }\n            refunds.add(orderId + \":\" + cents);\n        }, 3);\n    }\n\n    public void testSuccessfulRefundIsAcked() {\n        broker.publish(\"ORD-1,2500\");\n        assertTrue(worker.pollOnce());\n        assertEquals(List.of(\"ORD-1:2500\"), refunds);\n        assertEquals(0, broker.readyCount());\n        assertEquals(0, broker.inFlightCount());\n    }\n\n    public void testTransientFailureIsRetried() {\n        broker.publish(\"ORD-1,2500\");\n        gatewayFailures = 2;\n        worker.drain(10);\n        assertEquals(List.of(\"ORD-1:2500\"), refunds);\n        assertEquals(0, broker.deadLetters().size());\n    }\n\n    public void testExhaustedRetriesGoToTheDeadLetterQueue() {\n        broker.publish(\"ORD-1,2500\");\n        gatewayFailures = 10;\n        worker.drain(10);\n        assertEquals(1, broker.deadLetters().size());\n        assertEquals(3, broker.deadLetters().get(0).attempts());\n        assertEquals(\"gateway timeout\", broker.deadLetters().get(0).reason());\n        assertEquals(0, broker.readyCount());\n    }\n\n    public void testMalformedAmountDoesNotCrashTheWorker() {\n        broker.publish(\"ORD-1,twenty\");\n        assertTrue(worker.pollOnce(), \"a bad message must be handled, not crash the worker\");\n        assertEquals(0, broker.inFlightCount(), \"the bad message must not stay in flight\");\n    }\n\n    public void testMalformedMessageDoesNotBlockTheQueue() {\n        broker.publish(\"ORD-1,twenty\");\n        broker.publish(\"ORD-2,1000\");\n        worker.drain(10);\n        assertEquals(List.of(\"ORD-2:1000\"), refunds);\n    }\n\n    public void testMessageMissingTheAmountEndsUpInTheDeadLetterQueue() {\n        broker.publish(\"ORD-7\");\n        worker.drain(10);\n        System.out.println(\"dead letters: \" + broker.deadLetters());\n        assertEquals(1, broker.deadLetters().size());\n        assertEquals(\"ORD-7\", broker.deadLetters().get(0).body());\n        assertEquals(0, broker.readyCount());\n    }\n\n    public void testDeadLetterKeepsTheOriginalBody() {\n        broker.publish(\"ORD-3,900\");\n        gatewayFailures = 5;\n        worker.drain(10);\n        assertEquals(\"ORD-3,900\", broker.deadLetters().get(0).body());\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.messaging.dead_letter_queues",
+    "backend.messaging.queues_and_consumers"
+  ]
+}

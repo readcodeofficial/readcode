@@ -1,0 +1,29 @@
+{
+  "id": "2c5cee18-ae2c-4d44-8d2a-a12536befeb0",
+  "title": "Payroll salary changes and the audit trail that should record every attempt",
+  "name": "Salary change audit",
+  "createdAt": "2026-11-29T02:43:56.291Z",
+  "durationMinutes": 20,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "During an internal review, security found that the audit log shows every salary change that went through, but nothing about people who tried and were refused, or about changes that failed halfway because the payroll store was down. They want every attempt on record with the actor, the target employee and the outcome. The audit entries for successful changes are fine. Fix SalaryService.java so the tests pass.",
+      "editable": [
+        "payroll/SalaryService.java"
+      ],
+      "tests": [
+        {
+          "path": "payroll/SalaryAuditTest.java",
+          "content": "package payroll;\n\nimport static readcode.Assert.*;\n\nimport java.time.Clock;\nimport java.time.Instant;\nimport java.time.ZoneOffset;\nimport java.util.List;\nimport java.util.Set;\n\npublic class SalaryAuditTest {\n\n    private static final Instant NOW = Instant.parse(\"2026-03-01T09:30:00Z\");\n\n    private InMemorySalaryStore store;\n    private InMemoryAuditLog audit;\n    private SalaryService service;\n    private final SalaryService.Principal hr = new SalaryService.Principal(\"hana\", Set.of(\"HR_ADMIN\"));\n    private final SalaryService.Principal intern = new SalaryService.Principal(\"ivo\", Set.of(\"EMPLOYEE\"));\n\n    public void setUp() {\n        store = new InMemorySalaryStore().with(\"e1\", 5_000_00).with(\"e2\", 7_000_00);\n        audit = new InMemoryAuditLog();\n        service = new SalaryService(store, audit, Clock.fixed(NOW, ZoneOffset.UTC));\n    }\n\n    public void testSuccessfulChangeIsAudited() {\n        service.changeSalary(hr, \"e1\", 5_500_00);\n        List<AuditEvent> events = audit.events();\n        assertEquals(1, events.size());\n        AuditEvent event = events.get(0);\n        assertEquals(\"hana\", event.actor());\n        assertEquals(\"e1\", event.target());\n        assertEquals(AuditEvent.Outcome.SUCCESS, event.outcome());\n        assertEquals(NOW, event.at());\n        assertEquals(5_500_00L, store.salary(\"e1\").get().longValue());\n    }\n\n    public void testDeniedAttemptIsAudited() {\n        assertThrows(SecurityException.class, () -> service.changeSalary(intern, \"e2\", 1));\n        System.out.println(\"audit after denied attempt: \" + audit.events());\n        assertEquals(1, audit.events().size(), \"a refused attempt must leave an audit entry\");\n        AuditEvent event = audit.events().get(0);\n        assertEquals(AuditEvent.Outcome.DENIED, event.outcome());\n        assertEquals(\"ivo\", event.actor());\n        assertEquals(\"e2\", event.target());\n    }\n\n    public void testDeniedAttemptDoesNotChangeSalary() {\n        assertThrows(SecurityException.class, () -> service.changeSalary(intern, \"e2\", 1));\n        assertEquals(7_000_00L, store.salary(\"e2\").get().longValue());\n    }\n\n    public void testStoreFailureIsAuditedAndRethrown() {\n        store.setDown(true);\n        assertThrows(IllegalStateException.class, () -> service.changeSalary(hr, \"e1\", 6_000_00));\n        assertEquals(1, audit.events().size(), \"a failed change must leave an audit entry\");\n        assertEquals(AuditEvent.Outcome.FAILED, audit.events().get(0).outcome());\n        assertEquals(\"hana\", audit.events().get(0).actor());\n    }\n\n    public void testUnknownEmployeeIsAuditedAsFailed() {\n        assertThrows(java.util.NoSuchElementException.class, () -> service.changeSalary(hr, \"ghost\", 1));\n        assertEquals(1, audit.events().size());\n        assertEquals(AuditEvent.Outcome.FAILED, audit.events().get(0).outcome());\n        assertEquals(\"ghost\", audit.events().get(0).target());\n    }\n\n    public void testFailureDetailDoesNotLeakSalaries() {\n        store.setDown(true);\n        assertThrows(IllegalStateException.class, () -> service.changeSalary(hr, \"e1\", 6_123_00));\n        String detail = audit.events().get(0).detail();\n        assertFalse(detail.contains(\"612300\") || detail.contains(\"500000\"), \"no salary figures in failure details\");\n    }\n\n    public void testSuccessWritesExactlyOneEvent() {\n        service.changeSalary(hr, \"e1\", 5_100_00);\n        service.changeSalary(hr, \"e2\", 7_100_00);\n        assertEquals(2, audit.events().size());\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.security.audit_logging",
+    "backend.security.authorization_checks",
+    "backend.errors.cleanup_on_error_paths"
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "id": "bb06c842-f6e9-41dc-866d-2d56070f6018",
+  "title": "Clinic scheduling database: schema migrations that fail only on a new environment",
+  "name": "Clinic schema migrations",
+  "createdAt": "2026-11-29T02:37:22.177Z",
+  "durationMinutes": 18,
+  "language": "Python",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Staging and production upgrade without trouble, but the CI job that builds a brand-new database now crashes during migration with a \"no such table\" or \"no such column\" error. It started the day the team added its tenth migration. Developers who already had a database locally are unaffected. Fix clinic/runner.py so the tests pass.",
+      "editable": [
+        "clinic/runner.py"
+      ],
+      "tests": [
+        {
+          "path": "test_migrations.py",
+          "content": "import sqlite3\nimport unittest\n\nfrom clinic.runner import Migrator\nfrom clinic.schema import MIGRATIONS\nfrom clinic.service import open_clinic\n\n\ndef numbered(names):\n    return {n: MIGRATIONS[n] for n in names}\n\n\nclass MigratorTest(unittest.TestCase):\n    def setUp(self):\n        self.conn = sqlite3.connect(\":memory:\")\n\n    def test_fresh_database_runs_migrations_in_numeric_order(self):\n        ran = Migrator(self.conn, MIGRATIONS).migrate()\n        print(\"order:\", [n.split(\"_\")[0] for n in ran])\n        self.assertEqual([int(n.split(\"_\")[0]) for n in ran], list(range(1, 12)))\n\n    def test_clinic_works_on_a_freshly_migrated_database(self):\n        clinic = open_clinic()\n        pid = clinic.register(\"Ines\", phone=\"555-0101\")\n        clinic.book(pid, 1, \"2025-06-02T09:00\", notes=\"follow-up\")\n        self.assertEqual(\n            clinic.agenda(1),\n            [{\"starts_at\": \"2025-06-02T09:00\", \"name\": \"Ines\", \"phone\": \"555-0101\"}],\n        )\n\n    def test_running_again_applies_nothing(self):\n        migrator = Migrator(self.conn, MIGRATIONS)\n        migrator.migrate()\n        self.assertEqual(migrator.migrate(), [])\n        self.assertEqual(len(migrator.applied()), 11)\n\n    def test_upgrade_applies_only_the_new_migrations(self):\n        first = [n for n in MIGRATIONS if int(n.split(\"_\")[0]) <= 9]\n        Migrator(self.conn, numbered(first)).migrate()\n        ran = Migrator(self.conn, MIGRATIONS).migrate()\n        self.assertEqual([n.split(\"_\")[0] for n in ran], [\"10\", \"11\"])\n\n    def test_early_migrations_apply_in_order(self):\n        names = [\"3_add_patient_phone\", \"1_create_patients\", \"2_create_appointments\"]\n        ran = Migrator(self.conn, numbered(names)).migrate()\n        self.assertEqual(ran, [\"1_create_patients\", \"2_create_appointments\", \"3_add_patient_phone\"])\n\n    def test_failing_migration_is_rolled_back_and_not_recorded(self):\n        migrations = {\n            \"1_ok\": \"CREATE TABLE a (id INTEGER);\",\n            \"2_bad\": \"CREATE TABLE b (id INTEGER); CREATE TABLE a (id INTEGER);\",\n        }\n        migrator = Migrator(self.conn, migrations)\n        with self.assertRaises(sqlite3.Error):\n            migrator.migrate()\n        self.assertEqual(migrator.applied(), {\"1_ok\"})\n        tables = {r[0] for r in self.conn.execute(\"SELECT name FROM sqlite_master WHERE type='table'\")}\n        self.assertNotIn(\"b\", tables)\n\n    def test_migration_that_depends_on_an_earlier_one_sees_its_table(self):\n        migrations = {\n            \"2_index\": \"CREATE INDEX idx_p ON p (name);\",\n            \"1_table\": \"CREATE TABLE p (name TEXT);\",\n        }\n        self.assertEqual(Migrator(self.conn, migrations).migrate(), [\"1_table\", \"2_index\"])\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.data.migrations",
+    "backend.data.transactions_and_isolation_levels",
+    "backend.testing.integration_tests"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "id": "5ab891a3-65ac-4963-92ce-ac66911a622d",
+  "title": "Clinic booking service that maps domain errors to HTTP status codes",
+  "name": "Clinic booking errors",
+  "createdAt": "2026-11-29T02:40:23.884Z",
+  "durationMinutes": 18,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Patients who try to cancel an appointment that was already removed get a generic 500 'internal error' page and our error dashboard fills up with false alarms. Rescheduling a missing appointment correctly returns 404, and the message in the logs for the cancel case looks right, including the booking id. Fix Service so the tests pass.",
+      "editable": [
+        "clinic/service.go"
+      ],
+      "tests": [
+        {
+          "path": "clinic_test.go",
+          "content": "package tests\n\nimport (\n\t\"errors\"\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"net/url\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n\n\t\"exercise/src/clinic\"\n)\n\nvar now = time.Date(2025, 6, 2, 9, 0, 0, 0, time.UTC)\n\ntype fixedClock struct{}\n\nfunc (fixedClock) Now() time.Time { return now }\n\nfunc setup() (*clinic.MemoryRepo, *clinic.Service) {\n\trepo := clinic.NewMemoryRepo(\n\t\tclinic.Booking{ID: \"b-1\", Patient: \"ana\", Start: now.Add(72 * time.Hour)},\n\t\tclinic.Booking{ID: \"b-2\", Patient: \"ben\", Start: now.Add(2 * time.Hour)},\n\t)\n\treturn repo, clinic.NewService(repo, fixedClock{}, 24*time.Hour)\n}\n\nfunc do(h http.Handler, method, target string) *httptest.ResponseRecorder {\n\trec := httptest.NewRecorder()\n\th.ServeHTTP(rec, httptest.NewRequest(method, target, nil))\n\treturn rec\n}\n\nfunc TestCancelRemovesBooking(t *testing.T) {\n\trepo, svc := setup()\n\tif rec := do(clinic.NewHandler(svc), \"DELETE\", \"/bookings/b-1\"); rec.Code != http.StatusNoContent {\n\t\tt.Fatalf(\"status %d, want 204\", rec.Code)\n\t}\n\tif _, err := repo.Get(\"b-1\"); !errors.Is(err, clinic.ErrNotFound) {\n\t\tt.Fatalf(\"booking should be gone, Get returned %v\", err)\n\t}\n}\n\nfunc TestCancelMissingBookingIs404(t *testing.T) {\n\t_, svc := setup()\n\trec := do(clinic.NewHandler(svc), \"DELETE\", \"/bookings/b-9\")\n\tt.Logf(\"DELETE /bookings/b-9 -> %d %q\", rec.Code, strings.TrimSpace(rec.Body.String()))\n\tif rec.Code != http.StatusNotFound {\n\t\tt.Fatalf(\"status %d, want 404 for a booking that does not exist\", rec.Code)\n\t}\n}\n\nfunc TestCancelErrorMatchesSentinel(t *testing.T) {\n\t_, svc := setup()\n\terr := svc.Cancel(\"b-9\")\n\tif !errors.Is(err, clinic.ErrNotFound) {\n\t\tt.Fatalf(\"errors.Is(err, ErrNotFound) is false for %q\", err)\n\t}\n}\n\nfunc TestCancelErrorKeepsRepoError(t *testing.T) {\n\t_, svc := setup()\n\tvar re *clinic.RepoError\n\tif err := svc.Cancel(\"b-9\"); !errors.As(err, &re) || re.Op != \"get\" || re.ID != \"b-9\" {\n\t\tt.Fatalf(\"errors.As(*RepoError) failed for %v (got %+v)\", err, re)\n\t}\n}\n\nfunc TestErrorMessageHasContext(t *testing.T) {\n\t_, svc := setup()\n\tmsg := svc.Cancel(\"b-9\").Error()\n\tif !strings.Contains(msg, \"cancel booking b-9\") || !strings.Contains(msg, \"not found\") {\n\t\tt.Fatalf(\"message %q should name the operation, the booking and the cause\", msg)\n\t}\n}\n\nfunc TestLateCancelIs409(t *testing.T) {\n\t_, svc := setup()\n\tif err := svc.Cancel(\"b-2\"); !errors.Is(err, clinic.ErrTooLate) {\n\t\tt.Fatalf(\"got %v, want ErrTooLate\", err)\n\t}\n\tif rec := do(clinic.NewHandler(svc), \"DELETE\", \"/bookings/b-2\"); rec.Code != http.StatusConflict {\n\t\tt.Fatalf(\"status %d, want 409\", rec.Code)\n\t}\n}\n\nfunc TestReschedule(t *testing.T) {\n\trepo, svc := setup()\n\th := clinic.NewHandler(svc)\n\twhen := url.QueryEscape(now.Add(96 * time.Hour).Format(time.RFC3339))\n\tif rec := do(h, \"POST\", \"/bookings/b-1/reschedule?start=\"+when); rec.Code != http.StatusNoContent {\n\t\tt.Fatalf(\"status %d, want 204\", rec.Code)\n\t}\n\tif b, _ := repo.Get(\"b-1\"); !b.Start.Equal(now.Add(96 * time.Hour)) {\n\t\tt.Fatalf(\"start is %v after rescheduling\", b.Start)\n\t}\n\tif rec := do(h, \"POST\", \"/bookings/b-7/reschedule?start=\"+when); rec.Code != http.StatusNotFound {\n\t\tt.Fatalf(\"missing booking: status %d, want 404\", rec.Code)\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.errors.error_wrapping_and_context",
+    "backend.errors.error_propagation"
+  ]
+}

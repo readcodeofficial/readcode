@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "flashsale/sale.go",
+          "content": "package flashsale\n\nimport (\n\t\"fmt\"\n\t\"sync/atomic\"\n)\n\n// Sale sells a fixed number of units. The counters are atomics so that buyers\n// never wait for each other.\ntype Sale struct {\n\tpricing Pricing\n\tstock   atomic.Int64\n\tsold    atomic.Int64\n\trevenue atomic.Int64\n}\n\nfunc NewSale(units int64, pricing Pricing) *Sale {\n\ts := &Sale{pricing: pricing}\n\ts.stock.Store(units)\n\treturn s\n}\n\n// Buy takes n units for the customer at the price of the current tier.\nfunc (s *Sale) Buy(customer string, n int64) (Receipt, error) {\n\tif n <= 0 {\n\t\treturn Receipt{}, ErrBadQuantity\n\t}\n\tvar price int64\n\tfor {\n\t\tremaining := s.stock.Load()\n\t\tif remaining < n {\n\t\t\treturn Receipt{}, ErrSoldOut\n\t\t}\n\t\tprice = s.pricing.UnitPrice(remaining)\n\t\tif s.stock.CompareAndSwap(remaining, remaining-n) {\n\t\t\tbreak\n\t\t}\n\t}\n\ts.sold.Add(n)\n\ts.revenue.Add(price * n)\n\treturn Receipt{Customer: customer, Units: n, UnitPrice: price}, nil\n}\n\nfunc (s *Sale) Remaining() int64 { return s.stock.Load() }\nfunc (s *Sale) Sold() int64      { return s.sold.Load() }\nfunc (s *Sale) Revenue() int64   { return s.revenue.Load() }\n\n// Summary is a one-line status for the ops dashboard.\nfunc (s *Sale) Summary() string {\n\treturn fmt.Sprintf(\"sold=%d remaining=%d revenue=%d\", s.Sold(), s.Remaining(), s.Revenue())\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "Each atomic call is safe on its own, but Buy does Load, a price lookup, and then Store of remaining-n: a read-modify-write made of separate atomic operations. Two buyers that load the same stock both store the same smaller value, so one decrement is lost while both purchases are still counted in sold and revenue, and the stock check can be passed by several buyers on the same stale value. The fix retries with CompareAndSwap: the new value is only stored if the stock is still what this buyer read, otherwise it re-reads, re-checks sold-out and re-quotes the price for the new stock level."
+  ]
+}

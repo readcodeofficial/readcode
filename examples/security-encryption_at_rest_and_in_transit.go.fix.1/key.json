@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "vault/cipher.go",
+          "content": "package vault\n\nimport (\n\t\"crypto/aes\"\n\t\"crypto/cipher\"\n\t\"crypto/rand\"\n\t\"errors\"\n\t\"fmt\"\n\t\"io\"\n)\n\nvar ErrCiphertextTooShort = errors.New(\"vault: ciphertext too short\")\n\n// Cipher seals and opens records with AES-256-GCM. A sealed blob is the\n// nonce followed by the ciphertext and authentication tag.\ntype Cipher struct {\n\taead cipher.AEAD\n}\n\nfunc NewCipher(key []byte) (*Cipher, error) {\n\tif len(key) != 32 {\n\t\treturn nil, fmt.Errorf(\"vault: key must be 32 bytes, got %d\", len(key))\n\t}\n\tblock, err := aes.NewCipher(key)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\taead, err := cipher.NewGCM(block)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn &Cipher{aead: aead}, nil\n}\n\n// Seal encrypts plaintext and binds it to aad (which is authenticated but not\n// encrypted, and must be presented again to Open).\nfunc (c *Cipher) Seal(plaintext, aad []byte) ([]byte, error) {\n\tnonce := make([]byte, c.aead.NonceSize())\n\tif _, err := io.ReadFull(rand.Reader, nonce); err != nil {\n\t\treturn nil, err\n\t}\n\treturn c.aead.Seal(nonce, nonce, plaintext, aad), nil\n}\n\n// Open reverses Seal.\nfunc (c *Cipher) Open(blob, aad []byte) ([]byte, error) {\n\tn := c.aead.NonceSize()\n\tif len(blob) < n+c.aead.Overhead() {\n\t\treturn nil, ErrCiphertextTooShort\n\t}\n\tplain, err := c.aead.Open(nil, blob[:n], blob[n:], aad)\n\tif err != nil {\n\t\treturn nil, fmt.Errorf(\"vault: cannot decrypt record: %w\", err)\n\t}\n\treturn plain, nil\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "The cipher draws one random nonce when it is constructed and uses it for every Seal call. With AES-GCM, reusing a nonce under the same key breaks both confidentiality (equal plaintexts give equal ciphertexts and the XOR of two ciphertexts leaks the XOR of the plaintexts) and authenticity (the authentication key can be recovered). Because the nonce is stored in front of each blob, Open still works, which hides the problem. Generating a fresh random nonce inside every Seal call restores the guarantee that a nonce is never repeated for a given key."
+  ]
+}

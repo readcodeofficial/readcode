@@ -1,0 +1,29 @@
+{
+  "id": "0903e601-fe95-4b38-8d79-61981aa5f685",
+  "title": "Payout API with Idempotency-Key: client retries that come back as errors",
+  "name": "Payout idempotency keys",
+  "createdAt": "2026-11-29T02:35:15.333Z",
+  "durationMinutes": 20,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Our mobile client retries POST /payouts with the same Idempotency-Key after a timeout, and it now gets 422 'key reused with a different request' even though the retry is byte-for-byte identical. Nobody is paid twice, but the app shows failures for payouts that actually went through. Genuinely conflicting reuse of a key should still be a 422. Fix PayoutService.java so the tests pass.",
+      "editable": [
+        "payouts/PayoutService.java"
+      ],
+      "tests": [
+        {
+          "path": "payouts/PayoutServiceTest.java",
+          "content": "package payouts;\n\nimport static readcode.Assert.*;\n\npublic class PayoutServiceTest {\n    private BankRail rail;\n    private IdempotencyStore store;\n    private PayoutService service;\n\n    public void setUp() {\n        rail = new BankRail();\n        store = new IdempotencyStore();\n        service = new PayoutService(rail, store);\n    }\n\n    private PayoutRequest request(long cents) {\n        return new PayoutRequest(\"acct_42\", cents, \"EUR\");\n    }\n\n    public void testFirstSubmissionCreatesPayout() {\n        PayoutResponse r = service.submit(\"key-1\", request(25_000));\n        assertEquals(201L, r.status());\n        assertEquals(\"po_1\", r.payoutId());\n        assertFalse(r.replayed(), \"first response is not a replay\");\n        assertEquals(1L, rail.sent().size());\n    }\n\n    public void testRetryWithSameKeyAndBodyReplaysTheResponse() {\n        PayoutResponse first = service.submit(\"key-1\", request(25_000));\n        PayoutResponse retry = service.submit(\"key-1\", new PayoutRequest(\"acct_42\", 25_000, \"EUR\"));\n        System.out.println(\"first=\" + first + \" retry=\" + retry);\n        assertEquals(201L, retry.status(), \"an identical retry should get the original success back\");\n        assertTrue(retry.replayed(), \"retry should be flagged as a replay\");\n    }\n\n    public void testReplayCarriesTheOriginalPayoutId() {\n        PayoutResponse first = service.submit(\"key-1\", request(25_000));\n        PayoutResponse retry = service.submit(\"key-1\", request(25_000));\n        assertEquals(first.payoutId(), retry.payoutId());\n    }\n\n    public void testRetryDoesNotSendMoneyTwice() {\n        service.submit(\"key-1\", request(25_000));\n        service.submit(\"key-1\", request(25_000));\n        service.submit(\"key-1\", request(25_000));\n        assertEquals(1L, rail.sent().size());\n        assertEquals(25_000L, rail.totalSentCents());\n    }\n\n    public void testSameKeyWithDifferentBodyIsRejected() {\n        service.submit(\"key-1\", request(25_000));\n        PayoutResponse r = service.submit(\"key-1\", request(99_000));\n        assertEquals(422L, r.status());\n        assertNull(r.payoutId());\n        assertEquals(1L, rail.sent().size(), \"the conflicting request must not be executed\");\n    }\n\n    public void testDifferentKeysAreIndependentPayouts() {\n        PayoutResponse a = service.submit(\"key-1\", request(25_000));\n        PayoutResponse b = service.submit(\"key-2\", request(25_000));\n        assertEquals(201L, b.status());\n        assertEquals(\"po_1\", a.payoutId());\n        assertEquals(\"po_2\", b.payoutId());\n        assertEquals(2L, store.size());\n    }\n\n    public void testMissingKeyIsABadRequest() {\n        assertEquals(400L, service.submit(null, request(1_000)).status());\n        assertEquals(400L, service.submit(\"  \", request(1_000)).status());\n        assertEquals(0L, rail.sent().size());\n    }\n\n    public void testInvalidBodyIsABadRequestAndNotRemembered() {\n        assertEquals(400L, service.submit(\"key-1\", request(0)).status());\n        assertEquals(0L, store.size());\n        assertEquals(201L, service.submit(\"key-1\", request(500)).status(), \"the key is still free after a 400\");\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.api.idempotency",
+    "backend.api.status_codes_and_error_responses",
+    "backend.api.request_validation"
+  ]
+}

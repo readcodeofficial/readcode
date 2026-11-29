@@ -1,0 +1,29 @@
+{
+  "id": "0c673d40-a2f5-4b3a-8381-5fbe8806650b",
+  "title": "Subscription event stream: re-sequencing out-of-order events before applying them",
+  "name": "Subscription event ordering",
+  "createdAt": "2026-11-29T02:41:29.607Z",
+  "durationMinutes": 20,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Customers who paused a subscription for a month and then resumed it are being shown as paused (and billed as paused) even though the RESUMED event is on the topic. Subscriptions whose events are only seconds or hours apart end up in the right state. Fix Resequencer.java so the tests pass.",
+      "editable": [
+        "subs/Resequencer.java"
+      ],
+      "tests": [
+        {
+          "path": "subs/EventPipelineTest.java",
+          "content": "package subs;\n\nimport static readcode.Assert.*;\n\nimport java.time.Duration;\nimport java.time.Instant;\n\nimport subs.SubscriptionEvent.Type;\nimport subs.SubscriptionState.Status;\n\npublic class EventPipelineTest {\n    private static final long DAY = Duration.ofDays(1).toMillis();\n\n    private ManualClock clock;\n    private SubscriptionState state;\n    private EventPipeline pipeline;\n    private long t0;\n\n    public void setUp() {\n        Instant start = Instant.parse(\"2026-01-10T00:00:00Z\");\n        t0 = start.toEpochMilli();\n        clock = new ManualClock(start.plus(Duration.ofDays(200)));\n        state = new SubscriptionState();\n        pipeline = new EventPipeline(state, clock, Duration.ofSeconds(30));\n    }\n\n    private SubscriptionEvent event(long at, Type type) {\n        return new SubscriptionEvent(\"sub-1\", at, type);\n    }\n\n    public void testInOrderEventsAreApplied() {\n        pipeline.onEvent(event(t0, Type.ACTIVATED));\n        pipeline.onEvent(event(t0 + 1_000, Type.PAUSED));\n        assertEquals(2L, pipeline.flush());\n        assertEquals(Status.PAUSED, state.statusOf(\"sub-1\"));\n    }\n\n    public void testSecondsApartOutOfOrderEventsAreReordered() {\n        pipeline.onEvent(event(t0 + 2_000, Type.RESUMED));\n        pipeline.onEvent(event(t0 + 1_000, Type.PAUSED));\n        pipeline.onEvent(event(t0, Type.ACTIVATED));\n        pipeline.flush();\n        assertEquals(Status.ACTIVE, state.statusOf(\"sub-1\"));\n    }\n\n    public void testRecentEventsAreHeldBack() {\n        pipeline.onEvent(event(t0, Type.ACTIVATED));\n        pipeline.onEvent(event(clock.millis() - 5_000, Type.PAUSED));\n        assertEquals(1L, pipeline.flush());\n        assertEquals(1L, pipeline.pending());\n        assertEquals(Status.ACTIVE, state.statusOf(\"sub-1\"));\n        clock.advance(Duration.ofSeconds(31));\n        assertEquals(1L, pipeline.flush());\n        assertEquals(Status.PAUSED, state.statusOf(\"sub-1\"));\n    }\n\n    public void testResumeAfterLongPauseArrivingFirstStillWins() {\n        pipeline.onEvent(event(t0 + 40 * DAY, Type.RESUMED));\n        pipeline.onEvent(event(t0 + 10 * DAY, Type.PAUSED));\n        pipeline.flush();\n        System.out.println(\"status after a 30 day pause: \" + state.statusOf(\"sub-1\"));\n        assertEquals(Status.ACTIVE, state.statusOf(\"sub-1\"), \"the resume came last, so the subscription is active\");\n    }\n\n    public void testLongGapsBetweenThreeEvents() {\n        pipeline.onEvent(event(t0 + 90 * DAY, Type.PAUSED));\n        pipeline.onEvent(event(t0, Type.ACTIVATED));\n        pipeline.onEvent(event(t0 + 60 * DAY, Type.RESUMED));\n        pipeline.flush();\n        assertEquals(Status.PAUSED, state.statusOf(\"sub-1\"));\n    }\n\n    public void testCancelStaysFinalWhenOrderedCorrectly() {\n        pipeline.onEvent(event(t0 + 100 * DAY, Type.CANCELLED));\n        pipeline.onEvent(event(t0, Type.ACTIVATED));\n        pipeline.onEvent(event(t0 + 50 * DAY, Type.PAUSED));\n        pipeline.flush();\n        assertEquals(Status.CANCELLED, state.statusOf(\"sub-1\"));\n    }\n\n    public void testSubscriptionsAreIndependent() {\n        pipeline.onEvent(new SubscriptionEvent(\"sub-1\", t0, Type.ACTIVATED));\n        pipeline.onEvent(new SubscriptionEvent(\"sub-2\", t0 + 1_000, Type.ACTIVATED));\n        pipeline.onEvent(new SubscriptionEvent(\"sub-2\", t0 + 2_000, Type.CANCELLED));\n        pipeline.flush();\n        assertEquals(Status.ACTIVE, state.statusOf(\"sub-1\"));\n        assertEquals(Status.CANCELLED, state.statusOf(\"sub-2\"));\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.messaging.message_ordering",
+    "backend.messaging.queues_and_consumers",
+    "backend.messaging.at_least_once_delivery"
+  ]
+}

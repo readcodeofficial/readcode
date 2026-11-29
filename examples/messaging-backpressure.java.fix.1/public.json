@@ -1,0 +1,28 @@
+{
+  "id": "c5afc0b9-de12-4fd6-a792-0041d2d155a6",
+  "title": "Photo thumbnail service: shedding load when the worker pool is saturated",
+  "name": "Thumbnail backpressure",
+  "createdAt": "2026-11-29T02:40:59.167Z",
+  "durationMinutes": 20,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "During a bulk import the thumbnail service never answered 429; every upload got 202 while the heap grew until the pod was OOM-killed. The pool is meant to run at most a few jobs at a time and queue only a small backlog, then refuse the rest. Fix ThumbnailService so the tests pass.",
+      "editable": [
+        "media/ThumbnailService.java"
+      ],
+      "tests": [
+        {
+          "path": "media/ThumbnailServiceTest.java",
+          "content": "package media;\n\nimport static readcode.Assert.*;\n\nimport java.util.concurrent.CountDownLatch;\nimport java.util.concurrent.TimeUnit;\nimport java.util.concurrent.atomic.AtomicInteger;\n\npublic class ThumbnailServiceTest {\n    private CountDownLatch gate;\n    private AtomicInteger rendered;\n    private Renderer renderer;\n\n    public void setUp() {\n        gate = new CountDownLatch(1);\n        rendered = new AtomicInteger();\n        renderer = photoId -> {\n            try {\n                gate.await(5, TimeUnit.SECONDS);\n            } catch (InterruptedException e) {\n                Thread.currentThread().interrupt();\n            }\n            rendered.incrementAndGet();\n        };\n    }\n\n    private int submitMany(ThumbnailService service, int n) {\n        int accepted = 0;\n        for (int i = 0; i < n; i++) if (service.submit(\"photo-\" + i)) accepted++;\n        return accepted;\n    }\n\n    private void finish(ThumbnailService service) throws InterruptedException {\n        gate.countDown();\n        assertTrue(service.shutdown(5000), \"workers did not finish\");\n    }\n\n    public void testAcceptsWorkersPlusQueueCapacity() throws Exception {\n        ThumbnailService service = new ThumbnailService(2, 3, renderer);\n        try {\n            int accepted = submitMany(service, 20);\n            System.out.println(\"accepted=\" + accepted + \" queued=\" + service.queued() + \" rejected=\" + service.rejectedCount());\n            assertEquals(5, accepted, \"2 running + 3 queued should be accepted, the rest refused\");\n        } finally {\n            finish(service);\n        }\n    }\n\n    public void testQueueNeverExceedsItsCapacity() throws Exception {\n        ThumbnailService service = new ThumbnailService(2, 3, renderer);\n        try {\n            submitMany(service, 50);\n            assertTrue(service.queued() <= service.capacity(),\n                    \"queue holds \" + service.queued() + \" jobs but capacity is \" + service.capacity());\n        } finally {\n            finish(service);\n        }\n    }\n\n    public void testRejectedJobsAreCounted() throws Exception {\n        ThumbnailService service = new ThumbnailService(1, 2, renderer);\n        try {\n            submitMany(service, 10);\n            assertEquals(7, service.rejectedCount());\n        } finally {\n            finish(service);\n        }\n    }\n\n    public void testUploadHandlerAnswers429WhenSaturated() throws Exception {\n        ThumbnailService service = new ThumbnailService(1, 1, renderer);\n        UploadHandler handler = new UploadHandler(service);\n        try {\n            assertEquals(202, handler.handle(\"a\"));\n            assertEquals(202, handler.handle(\"b\"));\n            assertEquals(429, handler.handle(\"c\"));\n        } finally {\n            finish(service);\n        }\n    }\n\n    public void testAcceptedJobsAllRun() throws Exception {\n        ThumbnailService service = new ThumbnailService(2, 3, renderer);\n        int accepted = submitMany(service, 4);\n        finish(service);\n        assertEquals(accepted, rendered.get());\n    }\n\n    public void testIdleServiceAcceptsEverySubmissionWithinCapacity() throws Exception {\n        ThumbnailService service = new ThumbnailService(2, 4, renderer);\n        try {\n            assertEquals(6, submitMany(service, 6));\n            assertEquals(0, service.rejectedCount());\n        } finally {\n            finish(service);\n        }\n    }\n\n    public void testBlankUploadIsABadRequest() throws Exception {\n        ThumbnailService service = new ThumbnailService(1, 1, renderer);\n        try {\n            assertEquals(400, new UploadHandler(service).handle(\" \"));\n        } finally {\n            finish(service);\n        }\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.messaging.backpressure",
+    "backend.resources.memory_leaks"
+  ]
+}

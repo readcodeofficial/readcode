@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "clinic/service.go",
+          "content": "package clinic\n\nimport (\n\t\"fmt\"\n\t\"time\"\n)\n\n// Service implements the booking rules: a booking can only be changed while\n// there is still minNotice left before it starts.\ntype Service struct {\n\trepo      Repo\n\tclock     Clock\n\tminNotice time.Duration\n}\n\nfunc NewService(repo Repo, clock Clock, minNotice time.Duration) *Service {\n\treturn &Service{repo: repo, clock: clock, minNotice: minNotice}\n}\n\nfunc (s *Service) tooLate(b Booking) bool {\n\treturn !s.clock.Now().Before(b.Start.Add(-s.minNotice))\n}\n\n// Cancel deletes a booking.\nfunc (s *Service) Cancel(id string) error {\n\tb, err := s.repo.Get(id)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"cancel booking %s: %w\", id, err)\n\t}\n\tif s.tooLate(b) {\n\t\treturn fmt.Errorf(\"cancel booking %s: %w\", id, ErrTooLate)\n\t}\n\tif err := s.repo.Delete(id); err != nil {\n\t\treturn fmt.Errorf(\"cancel booking %s: %w\", id, err)\n\t}\n\treturn nil\n}\n\n// Reschedule moves a booking to a new start time.\nfunc (s *Service) Reschedule(id string, start time.Time) error {\n\tb, err := s.repo.Get(id)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"reschedule booking %s: %w\", id, err)\n\t}\n\tif s.tooLate(b) {\n\t\treturn fmt.Errorf(\"reschedule booking %s: %w\", id, ErrTooLate)\n\t}\n\tif !start.After(s.clock.Now()) {\n\t\treturn fmt.Errorf(\"reschedule booking %s: %w\", id, ErrBadTime)\n\t}\n\tb.Start = start\n\tif err := s.repo.Put(b); err != nil {\n\t\treturn fmt.Errorf(\"reschedule booking %s: %w\", id, err)\n\t}\n\treturn nil\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "Cancel adds context to the repository error with the %v verb, which only copies the error's text into a new error; the original error is no longer in the chain. The HTTP layer uses errors.Is(err, ErrNotFound), which now fails, so the request falls through to the 500 default even though the message still reads 'not found'. Callers also lose the ability to use errors.As to get the *RepoError. Using %w keeps the message identical but wraps the cause, so errors.Is and errors.As work through the added context, as the other call sites in the file already do."
+  ]
+}

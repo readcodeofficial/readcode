@@ -1,0 +1,28 @@
+{
+  "id": "c7def977-e52b-4c68-a5d8-baf639b4439a",
+  "title": "Food delivery app feature flags: percentage rollouts from a flag config",
+  "name": "Percentage rollout flags",
+  "createdAt": "2026-11-29T02:37:16.880Z",
+  "durationMinutes": 20,
+  "language": "Python",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "We rolled the new checkout out to 25% of users. Support says the same customer sees the new checkout in the morning, the old one after the afternoon deploy, and the new one again after the next restart, and the 25% cohort is different on every API server. Allow-listed testers and the 0% / 100% settings behave. Fix flags/rollout.py so the tests pass.",
+      "editable": [
+        "flags/rollout.py"
+      ],
+      "tests": [
+        {
+          "path": "test_flags.py",
+          "content": "import os\r\nimport subprocess\r\nimport sys\r\nimport unittest\r\n\r\nimport flags.rollout\r\nfrom flags.service import FlagService\r\n\r\nSRC_DIR = os.path.dirname(os.path.dirname(flags.rollout.__file__))\r\n\r\nCONFIG = {\r\n    \"new_checkout\": {\"percent\": 25, \"allow_users\": [\"tester-1\"]},\r\n    \"dark_mode\": {\"enabled\": False, \"percent\": 100},\r\n    \"free_delivery_banner\": {\"percent\": 100},\r\n    \"loyalty_points\": {\"percent\": 0},\r\n}\r\n\r\n\r\ndef bucket_in_subprocess(seed, flag_name, user_id):\r\n    code = (\r\n        \"from flags.rollout import bucket; \"\r\n        f\"print(bucket({flag_name!r}, {user_id!r}))\"\r\n    )\r\n    env = dict(os.environ, PYTHONHASHSEED=str(seed), PYTHONPATH=SRC_DIR)\r\n    result = subprocess.run([sys.executable, \"-c\", code], env=env, capture_output=True, text=True, timeout=15)\r\n    return int(result.stdout.strip())\r\n\r\n\r\nclass FlagTests(unittest.TestCase):\r\n    def setUp(self):\r\n        self.service = FlagService(CONFIG)\r\n\r\n    def test_disabled_flag_is_off_for_everyone(self):\r\n        self.assertFalse(any(self.service.enabled(\"dark_mode\", f\"user-{i}\") for i in range(50)))\r\n        self.assertFalse(self.service.enabled(\"does_not_exist\", \"user-1\"))\r\n\r\n    def test_zero_and_hundred_percent_extremes(self):\r\n        users = [f\"user-{i}\" for i in range(200)]\r\n        self.assertTrue(all(self.service.enabled(\"free_delivery_banner\", u) for u in users))\r\n        self.assertFalse(any(self.service.enabled(\"loyalty_points\", u) for u in users))\r\n\r\n    def test_allow_list_overrides_percentage(self):\r\n        self.assertTrue(self.service.enabled(\"new_checkout\", \"tester-1\"))\r\n\r\n    def test_known_users_land_in_documented_buckets(self):\r\n        got = {u: flags.rollout.bucket(\"new_checkout\", u) for u in (\"user-1\", \"user-2\", \"user-3\", \"user-4\")}\r\n        print(\"buckets in this process:\", got)\r\n        self.assertEqual(got, {\"user-1\": 22, \"user-2\": 12, \"user-3\": 46, \"user-4\": 29})\r\n        self.assertEqual(self.service.checkout_variant(\"user-1\"), \"v2\")\r\n        self.assertEqual(self.service.checkout_variant(\"user-3\"), \"v1\")\r\n\r\n    def test_bucket_is_the_same_in_every_process(self):\r\n        seen = {seed: bucket_in_subprocess(seed, \"new_checkout\", \"user-1\") for seed in (1, 2, 3, 4)}\r\n        self.assertEqual(len(set(seen.values())), 1, f\"user-1 got different buckets per process: {seen}\")\r\n\r\n    def test_rollout_share_is_close_to_the_percentage(self):\r\n        users = [f\"user-{i}\" for i in range(2000)]\r\n        on = sum(1 for u in users if self.service.enabled(\"new_checkout\", u))\r\n        self.assertTrue(400 <= on <= 600, f\"{on} of 2000 users enabled at 25%\")\r\n\r\n    def test_exposure_report_counts_each_check(self):\r\n        for i in range(10):\r\n            self.service.enabled(\"free_delivery_banner\", f\"user-{i}\")\r\n        self.assertEqual(self.service.exposures.served(\"free_delivery_banner\", True), 10)\r\n        self.assertEqual(self.service.exposures.unique_users(\"free_delivery_banner\"), 10)\r\n        self.assertEqual(self.service.names(), [\"dark_mode\", \"free_delivery_banner\", \"loyalty_points\", \"new_checkout\"])\r\n\r\n    def test_raising_the_percentage_never_removes_users(self):\r\n        small = FlagService({\"f\": {\"percent\": 10}})\r\n        large = FlagService({\"f\": {\"percent\": 50}})\r\n        for i in range(500):\r\n            user = f\"user-{i}\"\r\n            if small.enabled(\"f\", user):\r\n                self.assertTrue(large.enabled(\"f\", user), user)\r\n\r\n\r\nif __name__ == \"__main__\":\r\n    unittest.main()\r\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.config.feature_flags",
+    "backend.api.idempotency"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "billing/RefundWorker.java",
+          "content": "package billing;\n\nimport java.io.IOException;\n\n/** Consumes \"orderId,amountInCents\" messages and sends each refund to the gateway. */\npublic final class RefundWorker {\n    private final Broker broker;\n    private final RefundGateway gateway;\n    private final int maxAttempts;\n\n    public RefundWorker(Broker broker, RefundGateway gateway, int maxAttempts) {\n        this.broker = broker;\n        this.gateway = gateway;\n        this.maxAttempts = maxAttempts;\n    }\n\n    /** Handles at most one message. Returns false when nothing was ready. */\n    public boolean pollOnce() {\n        Delivery d = broker.receive();\n        if (d == null) return false;\n        try {\n            String[] parts = d.body().split(\",\");\n            gateway.refund(parts[0].trim(), Long.parseLong(parts[1].trim()));\n            broker.ack(d.id());\n        } catch (Exception e) {\n            if (d.attempt() >= maxAttempts) {\n                broker.deadLetter(d.id(), e.getMessage());\n            } else {\n                broker.nack(d.id());\n            }\n        }\n        return true;\n    }\n\n    /** Polls until the queue is empty or the safety limit is hit; returns how many messages were handled. */\n    public int drain(int limit) {\n        int handled = 0;\n        while (handled < limit && pollOnce()) handled++;\n        return handled;\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "The worker only catches IOException, which is the checked exception for gateway trouble. A malformed body makes Long.parseLong throw NumberFormatException (or the split yields too few parts and indexing throws ArrayIndexOutOfBoundsException); both are unchecked, so they escape pollOnce, the message stays in flight and is never nacked or dead-lettered, and every restart takes the same poison message first. Catching Exception routes any handler failure through the same retry-then-dead-letter path, so a poison message is retried up to the attempt limit and then parked in the DLQ while the rest of the queue keeps flowing."
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "ticketing/validation.py",
+          "content": "from ticketing.errors import ValidationError\n\nMAX_PER_ORDER = 8\nMAX_HOLD_MINUTES = 30\nSECTIONS = (\"floor\", \"balcony\", \"vip\")\n\n\ndef is_integer(value):\n    return type(value) is int\n\n\ndef require_int(payload, field, errors, minimum=None, maximum=None, required=True):\n    if field not in payload:\n        if required:\n            errors[field] = \"is required\"\n        return None\n    value = payload[field]\n    if not is_integer(value):\n        errors[field] = \"must be an integer\"\n        return None\n    if minimum is not None and value < minimum:\n        errors[field] = f\"must be at least {minimum}\"\n        return None\n    if maximum is not None and value > maximum:\n        errors[field] = f\"must be at most {maximum}\"\n        return None\n    return value\n\n\ndef require_str(payload, field, errors, max_length=64):\n    value = payload.get(field)\n    if value is None:\n        errors[field] = \"is required\"\n        return None\n    if not isinstance(value, str) or not value.strip():\n        errors[field] = \"must be a non-empty string\"\n        return None\n    if len(value) > max_length:\n        errors[field] = f\"must be at most {max_length} characters\"\n        return None\n    return value.strip()\n\n\ndef validate_order(payload):\n    errors = {}\n    event_id = require_str(payload, \"event_id\", errors, max_length=32)\n    email = require_str(payload, \"email\", errors, max_length=120)\n    if email is not None and \"@\" not in email:\n        errors[\"email\"] = \"must be an email address\"\n    quantity = require_int(payload, \"quantity\", errors, minimum=1, maximum=MAX_PER_ORDER)\n    hold = require_int(payload, \"seat_hold_minutes\", errors, minimum=0, maximum=MAX_HOLD_MINUTES, required=False)\n    section = payload.get(\"section\", \"floor\")\n    if section not in SECTIONS:\n        errors[\"section\"] = \"must be one of \" + \", \".join(SECTIONS)\n    if errors:\n        raise ValidationError(errors)\n    return {\n        \"event_id\": event_id,\n        \"email\": email,\n        \"quantity\": quantity,\n        \"section\": section,\n        \"seat_hold_minutes\": hold or 0,\n    }\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "is_integer() uses isinstance(value, int), but bool is a subclass of int in Python, so True and False pass the type check and are then treated as 1 and 0. `quantity: true` therefore satisfies the minimum of 1 and sells a ticket, and `seat_hold_minutes: false` passes as a zero-minute hold. The fix compares the exact type with `type(value) is int`, so booleans (and floats and strings, which were already rejected) produce 'must be an integer' errors and the handler answers 400 without touching inventory."
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "id": "fc44deae-542b-4eb9-9875-44ee3ddf7628",
+  "title": "Telemetry store sharded by device ID across named storage nodes",
+  "name": "Device Shard Router",
+  "createdAt": "2026-11-29T02:38:53.970Z",
+  "durationMinutes": 20,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "After every deploy of the ingest service some devices' latest readings look missing in the dashboard, and they come back after a few restarts. The data is still on the nodes. Fix NewRouter so the tests pass.",
+      "editable": [
+        "shard/router.go"
+      ],
+      "tests": [
+        {
+          "path": "shard_test.go",
+          "content": "package tests\r\n\r\nimport (\r\n\t\"fmt\"\r\n\t\"testing\"\r\n\r\n\t\"exercise/src/shard\"\r\n)\r\n\r\nvar cluster = map[string]string{\r\n\t\"node-a\": \"10.0.0.1:7000\",\r\n\t\"node-b\": \"10.0.0.2:7000\",\r\n\t\"node-c\": \"10.0.0.3:7000\",\r\n\t\"node-d\": \"10.0.0.4:7000\",\r\n\t\"node-e\": \"10.0.0.5:7000\",\r\n}\r\n\r\nfunc newRouter(t *testing.T) *shard.Router {\r\n\tt.Helper()\r\n\tr, err := shard.NewRouter(cluster)\r\n\tif err != nil {\r\n\t\tt.Fatal(err)\r\n\t}\r\n\treturn r\r\n}\r\n\r\nfunc backends() map[string]*shard.Node {\r\n\tm := map[string]*shard.Node{}\r\n\tfor name := range cluster {\r\n\t\tm[name] = shard.NewNode()\r\n\t}\r\n\treturn m\r\n}\r\n\r\nfunc TestEmptyClusterIsRejected(t *testing.T) {\r\n\tif _, err := shard.NewRouter(nil); err != shard.ErrNoNodes {\r\n\t\tt.Fatalf(\"err = %v, want ErrNoNodes\", err)\r\n\t}\r\n}\r\n\r\nfunc TestSameKeyAlwaysRoutesToSameNode(t *testing.T) {\r\n\tr := newRouter(t)\r\n\tfirst := r.Primary(\"device-42\")\r\n\tfor i := 0; i < 20; i++ {\r\n\t\tif got := r.Primary(\"device-42\"); got != first {\r\n\t\t\tt.Fatalf(\"device-42 moved from %s to %s within one router\", first, got)\r\n\t\t}\r\n\t}\r\n}\r\n\r\nfunc TestReplicaIsADifferentNode(t *testing.T) {\r\n\tr := newRouter(t)\r\n\tfor i := 0; i < 200; i++ {\r\n\t\tkey := fmt.Sprintf(\"device-%d\", i)\r\n\t\tif r.Primary(key) == r.Replica(key) {\r\n\t\t\tt.Fatalf(\"%s has the same primary and replica %s\", key, r.Primary(key))\r\n\t\t}\r\n\t}\r\n}\r\n\r\nfunc TestKeysSpreadAcrossAllNodes(t *testing.T) {\r\n\tr := newRouter(t)\r\n\tseen := map[string]int{}\r\n\tfor i := 0; i < 1000; i++ {\r\n\t\tseen[r.Primary(fmt.Sprintf(\"device-%d\", i))]++\r\n\t}\r\n\tt.Logf(\"keys per node: %v\", seen)\r\n\tif len(seen) != len(cluster) {\r\n\t\tt.Fatalf(\"only %d of %d nodes received keys\", len(seen), len(cluster))\r\n\t}\r\n}\r\n\r\nfunc TestRoutersBuiltFromSameConfigAgreeOnPrimary(t *testing.T) {\r\n\twant := newRouter(t)\r\n\tfor run := 0; run < 30; run++ {\r\n\t\tgot := newRouter(t)\r\n\t\tfor i := 0; i < 20; i++ {\r\n\t\t\tkey := fmt.Sprintf(\"device-%d\", i)\r\n\t\t\tif got.Primary(key) != want.Primary(key) {\r\n\t\t\t\tt.Fatalf(\"router #%d sends %s to %s, the first router sent it to %s\", run, key, got.Primary(key), want.Primary(key))\r\n\t\t\t}\r\n\t\t}\r\n\t}\r\n}\r\n\r\nfunc TestRoutersBuiltFromSameConfigAgreeOnReplica(t *testing.T) {\r\n\twant := newRouter(t)\r\n\tfor run := 0; run < 30; run++ {\r\n\t\tgot := newRouter(t)\r\n\t\tfor i := 0; i < 20; i++ {\r\n\t\t\tkey := fmt.Sprintf(\"device-%d\", i)\r\n\t\t\tif got.Replica(key) != want.Replica(key) {\r\n\t\t\t\tt.Fatalf(\"router #%d puts the replica of %s on %s, the first router chose %s\", run, key, got.Replica(key), want.Replica(key))\r\n\t\t\t}\r\n\t\t}\r\n\t}\r\n}\r\n\r\nfunc TestReadingsSurviveServiceRestart(t *testing.T) {\r\n\tnodes := backends()\r\n\tbefore, err := shard.NewStore(newRouter(t), nodes)\r\n\tif err != nil {\r\n\t\tt.Fatal(err)\r\n\t}\r\n\tfor i := 0; i < 40; i++ {\r\n\t\tbefore.Put(fmt.Sprintf(\"device-%d\", i), fmt.Sprintf(\"reading-%d\", i))\r\n\t}\r\n\tmissing := 0\r\n\tfor restart := 0; restart < 10; restart++ {\r\n\t\tafter, err := shard.NewStore(newRouter(t), nodes)\r\n\t\tif err != nil {\r\n\t\t\tt.Fatal(err)\r\n\t\t}\r\n\t\tfor i := 0; i < 40; i++ {\r\n\t\t\tif v, ok := after.Get(fmt.Sprintf(\"device-%d\", i)); !ok || v != fmt.Sprintf(\"reading-%d\", i) {\r\n\t\t\t\tmissing++\r\n\t\t\t}\r\n\t\t}\r\n\t}\r\n\tt.Logf(\"%d lookups failed across 10 simulated restarts\", missing)\r\n\tif missing != 0 {\r\n\t\tt.Fatalf(\"%d lookups of readings written before a restart came back empty\", missing)\r\n\t}\r\n}\r\n\r\nfunc TestStoreNeedsABackendForEveryNode(t *testing.T) {\r\n\tnodes := backends()\r\n\tdelete(nodes, \"node-c\")\r\n\tif _, err := shard.NewStore(newRouter(t), nodes); err == nil {\r\n\t\tt.Fatal(\"NewStore accepted a cluster with a node that has no backend\")\r\n\t}\r\n}\r\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.distributed.sharding_and_partitioning",
+    "backend.distributed.replication_and_consensus"
+  ]
+}

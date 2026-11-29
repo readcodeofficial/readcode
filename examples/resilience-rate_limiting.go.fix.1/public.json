@@ -1,0 +1,28 @@
+{
+  "id": "de688beb-dcb5-4385-8e8d-e5527e7615a2",
+  "title": "Per-API-key token bucket limiter in front of an SMS gateway",
+  "name": "SMS gateway rate limiter",
+  "createdAt": "2026-11-29T02:43:17.786Z",
+  "durationMinutes": 20,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "A customer on the 2-requests-per-second plan has a client that polls every 200ms. After its first request it is rejected with 429 forever, even though it sends far less than its quota; clients that pause for a few seconds between bursts work fine. The Retry-After values we return to it are also too long. Fix Limiter so the tests pass.",
+      "editable": [
+        "throttle/limiter.go"
+      ],
+      "tests": [
+        {
+          "path": "throttle_test.go",
+          "content": "package tests\n\nimport (\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"testing\"\n\t\"time\"\n\n\t\"exercise/src/throttle\"\n)\n\ntype fakeClock struct{ now time.Time }\n\nfunc (c *fakeClock) Now() time.Time          { return c.now }\nfunc (c *fakeClock) Advance(d time.Duration) { c.now = c.now.Add(d) }\n\nfunc newClock() *fakeClock { return &fakeClock{now: time.Date(2025, 5, 1, 12, 0, 0, 0, time.UTC)} }\n\nfunc allowed(l *throttle.Limiter, key string) bool {\n\tok, _ := l.Allow(key)\n\treturn ok\n}\n\nfunc TestBurstThenDenied(t *testing.T) {\n\tl := throttle.NewLimiter(2, 3, newClock())\n\tfor i := 1; i <= 3; i++ {\n\t\tif !allowed(l, \"key\") {\n\t\t\tt.Fatalf(\"call %d inside the burst of 3 was denied\", i)\n\t\t}\n\t}\n\tif allowed(l, \"key\") {\n\t\tt.Fatal(\"4th call at the same instant should be denied\")\n\t}\n}\n\nfunc TestRefillAfterOneInterval(t *testing.T) {\n\tclock := newClock()\n\tl := throttle.NewLimiter(2, 2, clock)\n\tallowed(l, \"key\")\n\tallowed(l, \"key\")\n\tclock.Advance(500 * time.Millisecond)\n\tif !allowed(l, \"key\") {\n\t\tt.Fatal(\"a token should have been earned after 500ms at 2 per second\")\n\t}\n\tif allowed(l, \"key\") {\n\t\tt.Fatal(\"only one token was earned\")\n\t}\n}\n\nfunc TestFrequentCallersStillEarnTokens(t *testing.T) {\n\tclock := newClock()\n\tl := throttle.NewLimiter(2, 1, clock)\n\tcount := 0\n\tfor i := 0; i <= 50; i++ {\n\t\tif allowed(l, \"key\") {\n\t\t\tcount++\n\t\t}\n\t\tclock.Advance(200 * time.Millisecond)\n\t}\n\tt.Logf(\"a client polling every 200ms for 10s at 2/s was allowed %d calls\", count)\n\tif count != 21 {\n\t\tt.Fatalf(\"allowed %d calls in 10s at 2 per second (burst 1), want 21\", count)\n\t}\n}\n\nfunc TestKeysAreIndependent(t *testing.T) {\n\tl := throttle.NewLimiter(1, 1, newClock())\n\tif !allowed(l, \"a\") || allowed(l, \"a\") {\n\t\tt.Fatal(\"key a: want one allowed call, then denied\")\n\t}\n\tif !allowed(l, \"b\") {\n\t\tt.Fatal(\"key b must not share key a's bucket\")\n\t}\n}\n\nfunc TestIdleBucketIsCappedAtBurst(t *testing.T) {\n\tclock := newClock()\n\tl := throttle.NewLimiter(5, 3, clock)\n\tfor i := 0; i < 3; i++ {\n\t\tallowed(l, \"key\")\n\t}\n\tclock.Advance(time.Hour)\n\tn := 0\n\tfor allowed(l, \"key\") && n < 100 {\n\t\tn++\n\t}\n\tif n != 3 {\n\t\tt.Fatalf(\"after an hour idle %d calls were allowed in a row, want exactly the burst of 3\", n)\n\t}\n}\n\nfunc TestRetryAfterCountsFromLastToken(t *testing.T) {\n\tclock := newClock()\n\tl := throttle.NewLimiter(2, 1, clock)\n\tallowed(l, \"key\")\n\tclock.Advance(300 * time.Millisecond)\n\tok, wait := l.Allow(\"key\")\n\tif ok {\n\t\tt.Fatal(\"call 300ms after the first should be denied at 2 per second\")\n\t}\n\tif wait != 200*time.Millisecond {\n\t\tt.Fatalf(\"retry-after = %v, want 200ms (the next token is due 500ms after the first call)\", wait)\n\t}\n}\n\nfunc TestMiddleware(t *testing.T) {\n\tl := throttle.NewLimiter(1, 2, newClock())\n\th := throttle.Middleware(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n\t\tw.WriteHeader(http.StatusAccepted)\n\t}))\n\tcall := func(key string) *httptest.ResponseRecorder {\n\t\treq := httptest.NewRequest(http.MethodPost, \"/sms\", nil)\n\t\tif key != \"\" {\n\t\t\treq.Header.Set(\"X-API-Key\", key)\n\t\t}\n\t\trec := httptest.NewRecorder()\n\t\th.ServeHTTP(rec, req)\n\t\treturn rec\n\t}\n\tif rec := call(\"\"); rec.Code != http.StatusUnauthorized {\n\t\tt.Fatalf(\"no key: status %d, want 401\", rec.Code)\n\t}\n\tcall(\"k\")\n\tif rec := call(\"k\"); rec.Code != http.StatusAccepted {\n\t\tt.Fatalf(\"2nd call inside the burst: status %d, want 202\", rec.Code)\n\t}\n\trec := call(\"k\")\n\tif rec.Code != http.StatusTooManyRequests || rec.Header().Get(\"Retry-After\") != \"1\" {\n\t\tt.Fatalf(\"3rd call: status %d, Retry-After %q, want 429 and \\\"1\\\"\", rec.Code, rec.Header().Get(\"Retry-After\"))\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.resilience.rate_limiting",
+    "backend.caching.ttls_and_expiry"
+  ]
+}

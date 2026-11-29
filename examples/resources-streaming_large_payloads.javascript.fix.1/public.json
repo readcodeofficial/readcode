@@ -1,0 +1,27 @@
+{
+  "id": "0dfbab88-e3af-46a7-b640-f38b58e49c3d",
+  "title": "Warehouse shipping manifest import: records come out garbled when the upload is chunked",
+  "name": "Shipping manifest import",
+  "createdAt": "2026-11-29T02:43:38.228Z",
+  "durationMinutes": 19,
+  "language": "JavaScript",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Ops reports that large NDJSON shipping manifests import fine in staging, but in production some destinations show up as 'Z�rich' or as a row of replacement characters and get their own totals, while the same file uploaded as a small test is correct. The corrupted names only appear on big uploads and never in the same place twice. Fix manifest/lineSplitter.js so the tests pass.",
+      "editable": [
+        "manifest/lineSplitter.js"
+      ],
+      "tests": [
+        {
+          "path": "manifest.test.js",
+          "content": "import { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { Readable } from \"node:stream\";\nimport { importManifest, formatReport } from \"../src/manifest/importManifest.js\";\nimport { ManifestError } from \"../src/manifest/records.js\";\n\nconst rec = (sku, qty, dest) => JSON.stringify({ sku, qty, dest });\n\nfunction chunksOf(text, size) {\n  const buf = Buffer.from(text, \"utf8\");\n  const parts = [];\n  for (let i = 0; i < buf.length; i += size) parts.push(buf.subarray(i, i + size));\n  return Readable.from(parts, { objectMode: false });\n}\n\ntest(\"imports a manifest delivered in a single chunk\", async () => {\n  const text = [rec(\"A1\", 3, \"Lyon\"), rec(\"B2\", 2, \"Lyon\"), rec(\"A1\", 5, \"Oslo\")].join(\"\\n\") + \"\\n\";\n  const out = await importManifest(chunksOf(text, 10_000));\n  assert.equal(out.records, 3);\n  assert.equal(out.units, 10);\n  assert.deepEqual(out.destinations.map((d) => [d.dest, d.qty]), [[\"Lyon\", 5], [\"Oslo\", 5]]);\n});\n\ntest(\"lines split across chunk boundaries are reassembled\", async () => {\n  const text = [rec(\"A1\", 3, \"Lyon\"), rec(\"B2\", 2, \"Oslo\"), rec(\"C3\", 1, \"Lyon\")].join(\"\\n\") + \"\\n\";\n  const out = await importManifest(chunksOf(text, 7));\n  assert.equal(out.records, 3);\n  assert.equal(out.units, 6);\n});\n\ntest(\"CRLF line endings and blank lines are tolerated\", async () => {\n  const text = rec(\"A1\", 1, \"Lyon\") + \"\\r\\n\\r\\n\" + rec(\"B2\", 4, \"Lyon\") + \"\\r\\n\";\n  const out = await importManifest(chunksOf(text, 5));\n  assert.equal(out.records, 2);\n  assert.equal(out.units, 5);\n});\n\ntest(\"a final record without a trailing newline is not lost\", async () => {\n  const text = rec(\"A1\", 1, \"Lyon\") + \"\\n\" + rec(\"B2\", 4, \"Oslo\");\n  const out = await importManifest(chunksOf(text, 6));\n  assert.equal(out.records, 2);\n});\n\ntest(\"multi-byte destination names survive chunk boundaries inside a character\", async () => {\n  const text = [rec(\"A1\", 2, \"Zürich\"), rec(\"B2\", 1, \"東京\"), rec(\"C3\", 6, \"Zürich\")].join(\"\\n\") + \"\\n\";\n  const out = await importManifest(chunksOf(text, 1));\n  console.log(formatReport(out));\n  assert.deepEqual(\n    out.destinations.map((d) => d.dest),\n    [\"Zürich\", \"東京\"],\n    \"destination names were corrupted when a chunk ended in the middle of a character\",\n  );\n  assert.equal(out.destinations.find((d) => d.dest === \"Zürich\").qty, 8);\n});\n\ntest(\"result does not depend on how the bytes are chunked\", async () => {\n  const text = [rec(\"A1\", 2, \"São Paulo\"), rec(\"B2\", 3, \"Malmö\")].join(\"\\n\") + \"\\n\";\n  const whole = await importManifest(chunksOf(text, 10_000));\n  for (const size of [2, 3, 4, 5, 11]) {\n    const split = await importManifest(chunksOf(text, size));\n    assert.deepEqual(split, whole, `chunk size ${size} produced a different summary`);\n  }\n});\n\ntest(\"invalid JSON is reported with its line number\", async () => {\n  const text = rec(\"A1\", 1, \"Lyon\") + \"\\n{not json}\\n\" + rec(\"B2\", 1, \"Lyon\") + \"\\n\";\n  await assert.rejects(importManifest(chunksOf(text, 9)), (err) => {\n    assert.ok(err instanceof ManifestError);\n    assert.equal(err.lineNumber, 2);\n    return true;\n  });\n});\n\ntest(\"an endless line is rejected instead of buffered\", async () => {\n  const source = Readable.from([Buffer.from(\"x\".repeat(50))]);\n  await assert.rejects(importManifest(source, { maxLineChars: 20 }), /longer than 20/);\n});\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.resources.streaming_large_payloads"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "quotes/aggregator.go",
+          "content": "package quotes\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\"fmt\"\n\t\"sync/atomic\"\n)\n\n// Aggregator asks all carriers at once and returns the first usable quote.\ntype Aggregator struct {\n\tCarriers []Carrier\n\n\tactive atomic.Int64\n}\n\n// Active is the number of carrier lookups still running.\nfunc (a *Aggregator) Active() int { return int(a.active.Load()) }\n\ntype result struct {\n\tq   Quote\n\terr error\n}\n\nfunc (a *Aggregator) First(ctx context.Context, p Parcel) (Quote, error) {\n\tif len(a.Carriers) == 0 {\n\t\treturn Quote{}, errors.New(\"no carriers configured\")\n\t}\n\tctx, cancel := context.WithCancel(ctx)\n\tdefer cancel()\n\n\tresults := make(chan result)\n\tfor _, c := range a.Carriers {\n\t\ta.active.Add(1)\n\t\tgo func() {\n\t\t\tdefer a.active.Add(-1)\n\t\t\tq, err := c.Quote(ctx, p)\n\t\t\tif err != nil {\n\t\t\t\terr = fmt.Errorf(\"%s: %w\", c.Name(), err)\n\t\t\t}\n\t\t\tselect {\n\t\t\tcase results <- result{q, err}:\n\t\t\tcase <-ctx.Done():\n\t\t\t}\n\t\t}()\n\t}\n\n\tvar errs []error\n\tfor range a.Carriers {\n\t\tselect {\n\t\tcase r := <-results:\n\t\t\tif r.err == nil {\n\t\t\t\treturn r.q, nil\n\t\t\t}\n\t\t\terrs = append(errs, r.err)\n\t\tcase <-ctx.Done():\n\t\t\treturn Quote{}, ctx.Err()\n\t\t}\n\t}\n\treturn Quote{}, errors.Join(errs...)\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "First starts one goroutine per carrier that sends its answer on an unbuffered channel, but the collector stops reading as soon as it has a winner (or the caller gives up). The remaining goroutines finish their carrier call, then block forever on the send because nobody will ever receive, so each request leaks one goroutine per slower carrier. Selecting between the send and ctx.Done() lets them exit as soon as First returns, because its deferred cancel() closes the context."
+  ]
+}

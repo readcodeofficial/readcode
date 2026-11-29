@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "outbox/orders.go",
+          "content": "package outbox\n\nimport (\n\t\"encoding/json\"\n\t\"errors\"\n)\n\nvar ErrInvalidOrder = errors.New(\"outbox: order needs an id, a customer and a positive amount\")\n\n// OrderService records orders. Downstream services (inventory, invoicing)\n// learn about them from the orders.placed events that the Relay publishes.\ntype OrderService struct {\n\tstore *Store\n}\n\nfunc NewOrderService(store *Store) *OrderService {\n\treturn &OrderService{store: store}\n}\n\ntype orderPlaced struct {\n\tOrderID  string `json:\"orderId\"`\n\tCustomer string `json:\"customer\"`\n\tCents    int64  `json:\"cents\"`\n}\n\n// PlaceOrder saves the order and queues its orders.placed event.\nfunc (s *OrderService) PlaceOrder(id, customer string, cents int64) error {\n\tif id == \"\" || customer == \"\" || cents <= 0 {\n\t\treturn ErrInvalidOrder\n\t}\n\tpayload, err := json.Marshal(orderPlaced{OrderID: id, Customer: customer, Cents: cents})\n\tif err != nil {\n\t\treturn err\n\t}\n\treturn s.store.Atomically(func(tx *Tx) error {\n\t\tif err := tx.InsertOrder(Order{ID: id, Customer: customer, Cents: cents}); err != nil {\n\t\t\treturn err\n\t\t}\n\t\treturn tx.InsertOutbox(\"orders.placed\", id, string(payload))\n\t})\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "PlaceOrder commits the order in one transaction and inserts the outbox row in a second one. If the second transaction fails, the order is already durable but no event will ever be relayed, and a retry hits ErrDuplicateOrder before it can queue the event, so the inconsistency is permanent. The point of an outbox is that the business row and the event row commit together; doing both inserts inside a single Atomically call makes a failed outbox insert roll the order back, and the client's retry then succeeds and queues exactly one event."
+  ]
+}

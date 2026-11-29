@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "courier/PositionFeed.java",
+          "content": "package courier;\n\nimport java.util.ArrayList;\nimport java.util.HashMap;\nimport java.util.List;\nimport java.util.Map;\nimport java.util.function.Consumer;\n\n/** Fan-out of courier positions to whoever is watching that courier. */\npublic final class PositionFeed {\n    private record Entry(Consumer<Position> original, Consumer<Position> guarded) {\n    }\n\n    private final Map<String, List<Entry>> listeners = new HashMap<>();\n    private int errors;\n\n    public synchronized void subscribe(String courierId, Consumer<Position> listener) {\n        Consumer<Position> guarded = p -> {\n            try {\n                listener.accept(p);\n            } catch (RuntimeException e) {\n                recordError();\n            }\n        };\n        listeners.computeIfAbsent(courierId, k -> new ArrayList<>()).add(new Entry(listener, guarded));\n    }\n\n    public synchronized void unsubscribe(String courierId, Consumer<Position> listener) {\n        List<Entry> list = listeners.get(courierId);\n        if (list == null) return;\n        list.removeIf(e -> e.original() == listener);\n        if (list.isEmpty()) listeners.remove(courierId);\n    }\n\n    public void publish(Position position) {\n        List<Entry> snapshot;\n        synchronized (this) {\n            snapshot = new ArrayList<>(listeners.getOrDefault(position.courierId(), List.of()));\n        }\n        for (Entry e : snapshot) e.guarded().accept(position);\n    }\n\n    private synchronized void recordError() {\n        errors++;\n    }\n\n    public synchronized int errorCount() {\n        return errors;\n    }\n\n    public synchronized int listenerCount() {\n        int n = 0;\n        for (List<Entry> list : listeners.values()) n += list.size();\n        return n;\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "subscribe() wraps the caller's listener in a new guarded lambda and stores the wrapper, but unsubscribe() calls list.remove(listener) with the original listener. The two are different objects, so remove() finds nothing, every closed page stays reachable from the feed and keeps receiving updates, and the list only ever grows. The fix remembers the original listener next to its wrapper (an Entry record) and removes by the original on unsubscribe, which also drops the courier key once its list is empty."
+  ]
+}

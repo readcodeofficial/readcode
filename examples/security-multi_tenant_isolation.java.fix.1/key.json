@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "support/TicketService.java",
+          "content": "package support;\n\nimport java.util.HashMap;\nimport java.util.Map;\nimport java.util.Optional;\n\npublic class TicketService {\n\n    private final TicketStore store;\n    private final Map<String, Ticket> cache = new HashMap<>();\n\n    public TicketService(TicketStore store) {\n        this.store = store;\n    }\n\n    public Optional<Ticket> get(String tenantId, long number) {\n        String key = key(tenantId, number);\n        Ticket cached = cache.get(key);\n        if (cached != null) {\n            return Optional.of(cached);\n        }\n        Optional<Ticket> loaded = store.find(tenantId, number);\n        loaded.ifPresent(ticket -> cache.put(key, ticket));\n        return loaded;\n    }\n\n    public boolean updateStatus(String tenantId, long number, String status) {\n        Optional<Ticket> current = store.find(tenantId, number);\n        if (current.isEmpty()) {\n            return false;\n        }\n        Ticket updated = current.get().withStatus(status);\n        store.save(updated);\n        cache.put(key(tenantId, number), updated);\n        return true;\n    }\n\n    private static String key(String tenantId, long number) {\n        return tenantId + \":\" + number;\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "TicketService caches tickets in one map shared by all tenants, and the cache key is built from the ticket number alone even though numbers are only unique within a tenant. The first tenant to read #1001 populates the entry and every other tenant then gets that ticket from the cache (and a status update by one tenant overwrites the entry for all). The underlying store is correctly scoped, so only the cache leaks. The fix includes the tenant id in the key so entries from different tenants can never collide, while repeated reads within one tenant still hit the cache."
+  ]
+}

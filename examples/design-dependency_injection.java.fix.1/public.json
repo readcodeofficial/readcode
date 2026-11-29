@@ -1,0 +1,27 @@
+{
+  "id": "0d72d11e-190d-4be1-a34f-7793404a8ee7",
+  "title": "Hotel booking wiring: a small dependency-injection container that builds services from their dependencies",
+  "name": "DI container resolve",
+  "createdAt": "2026-11-29T02:38:01.805Z",
+  "durationMinutes": 20,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "After we moved to the home-grown container, the app fails at startup with a ConcurrentModificationException when it builds BookingService, but the same code works if something else happened to resolve its dependencies first. Resolving a service with no dependencies is fine. Fix Container so the tests pass.",
+      "editable": [
+        "hotel/Container.java"
+      ],
+      "tests": [
+        {
+          "path": "hotel/ContainerTest.java",
+          "content": "package hotel;\n\nimport static readcode.Assert.*;\n\nimport hotel.Services.LogNotifier;\nimport hotel.Services.Notifier;\nimport hotel.Services.RateCalculator;\nimport hotel.Services.RoomInventory;\n\npublic class ContainerTest {\n    public void testLeafSingletonIsResolved() {\n        Container c = AppModule.build();\n        assertNotNull(c.resolve(RateCalculator.class));\n    }\n\n    public void testSingletonReturnsTheSameInstance() {\n        Container c = AppModule.build();\n        assertTrue(c.resolve(RateCalculator.class) == c.resolve(RateCalculator.class), \"expected one shared instance\");\n    }\n\n    public void testPrototypeReturnsANewInstanceEachTime() {\n        Container c = new Container();\n        c.prototype(RateCalculator.class, k -> new RateCalculator());\n        assertTrue(c.resolve(RateCalculator.class) != c.resolve(RateCalculator.class), \"expected distinct instances\");\n    }\n\n    public void testUnboundTypeIsReported() {\n        Container c = new Container();\n        IllegalStateException e = assertThrows(IllegalStateException.class, () -> c.resolve(RoomInventory.class));\n        assertTrue(e.getMessage().contains(\"RoomInventory\"), \"message was: \" + e.getMessage());\n    }\n\n    public void testServiceWithUnresolvedDependenciesCanBeResolved() {\n        Container c = AppModule.build();\n        BookingService service = c.resolve(BookingService.class);\n        assertNotNull(service);\n        assertTrue(service == c.resolve(BookingService.class), \"BookingService should be a singleton too\");\n    }\n\n    public void testBookingUsesAnOverriddenNotifier() {\n        Container c = AppModule.build();\n        LogNotifier fake = new LogNotifier();\n        c.singleton(Notifier.class, k -> fake);\n        long total = c.resolve(BookingService.class).book(\"Ann\", \"suite-1\", 2);\n        System.out.println(\"total=\" + total + \" notifications=\" + fake.sent);\n        assertEquals(60000, total);\n        assertEquals(1, fake.sent.size());\n    }\n\n    public void testServiceResolvesWhenItsDependenciesAreAlreadyCreated() {\n        Container c = AppModule.build();\n        c.resolve(RoomInventory.class);\n        c.resolve(RateCalculator.class);\n        c.resolve(Notifier.class);\n        assertEquals(12000, c.resolve(BookingService.class).book(\"Ann\", \"room-2\", 1));\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.design.dependency_injection"
+  ]
+}

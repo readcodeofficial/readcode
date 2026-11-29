@@ -1,0 +1,27 @@
+{
+  "id": "5a71b845-6dfe-4c7b-9fd2-65f5d992cdb0",
+  "title": "One-time login codes: expiry checks that depend on the real wall clock",
+  "name": "OTP expiry clock",
+  "createdAt": "2026-11-29T02:45:01.965Z",
+  "durationMinutes": 18,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "The OTP tests use a FakeClock fixed in March 2024 and they only passed while the team kept bumping that date to roughly 'now'. Today every freshly issued code is rejected as expired in the tests, no matter how little fake time has passed, yet two weeks ago the same suite was green. Fix OtpService so the tests pass regardless of the real date.",
+      "editable": [
+        "auth/OtpService.java"
+      ],
+      "tests": [
+        {
+          "path": "auth/OtpServiceTest.java",
+          "content": "package auth;\n\nimport static readcode.Assert.*;\n\nimport java.time.Duration;\nimport java.time.Instant;\nimport java.util.ArrayList;\nimport java.util.List;\n\npublic class OtpServiceTest {\n    private FakeClock clock;\n    private final List<String> sent = new ArrayList<>();\n    private int counter;\n    private OtpService otp;\n\n    public void setUp() {\n        clock = new FakeClock(Instant.parse(\"2024-03-01T09:00:00Z\"));\n        counter = 0;\n        otp = new OtpService(clock, () -> String.format(\"%06d\", ++counter), (email, code) -> sent.add(email + \":\" + code));\n    }\n\n    public void testIssuedCodeIsMailed() {\n        otp.issue(\"ann@example.com\");\n        assertEquals(List.of(\"ann@example.com:000001\"), sent);\n    }\n\n    public void testCorrectCodeVerifiesWithinTheTtl() {\n        otp.issue(\"ann@example.com\");\n        clock.advance(Duration.ofMinutes(4));\n        boolean ok = otp.verify(\"ann@example.com\", \"000001\");\n        System.out.println(\"fake time at verification: \" + clock.instant() + \", verified=\" + ok);\n        assertTrue(ok, \"a code verified 4 minutes after issue should still be valid\");\n    }\n\n    public void testCodeExpiresAfterTheTtl() {\n        otp.issue(\"ann@example.com\");\n        clock.advance(Duration.ofMinutes(6));\n        assertFalse(otp.verify(\"ann@example.com\", \"000001\"));\n    }\n\n    public void testCodeWorksOnlyOnce() {\n        otp.issue(\"ann@example.com\");\n        assertTrue(otp.verify(\"ann@example.com\", \"000001\"), \"first use should succeed\");\n        assertFalse(otp.verify(\"ann@example.com\", \"000001\"), \"second use must fail\");\n    }\n\n    public void testWrongCodeIsRejected() {\n        otp.issue(\"ann@example.com\");\n        assertFalse(otp.verify(\"ann@example.com\", \"999999\"));\n    }\n\n    public void testThreeWrongGuessesInvalidateTheCode() {\n        otp.issue(\"ann@example.com\");\n        otp.verify(\"ann@example.com\", \"111111\");\n        otp.verify(\"ann@example.com\", \"222222\");\n        otp.verify(\"ann@example.com\", \"333333\");\n        assertFalse(otp.verify(\"ann@example.com\", \"000001\"), \"the code must be locked after 3 failures\");\n    }\n\n    public void testNewCodeReplacesTheOldOne() {\n        otp.issue(\"ann@example.com\");\n        clock.advance(Duration.ofMinutes(1));\n        otp.issue(\"ann@example.com\");\n        assertFalse(otp.verify(\"ann@example.com\", \"000001\"));\n        assertTrue(otp.verify(\"ann@example.com\", \"000002\"));\n    }\n\n    public void testUnknownEmailIsRejected() {\n        assertFalse(otp.verify(\"nobody@example.com\", \"000001\"));\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.testing.flaky_tests"
+  ]
+}

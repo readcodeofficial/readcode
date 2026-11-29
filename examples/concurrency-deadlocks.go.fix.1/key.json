@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "ledger/bank.go",
+          "content": "package ledger\n\nimport \"sync\"\n\ntype account struct {\n\tmu      sync.Mutex\n\tbalance int64\n}\n\n// Bank holds in-memory accounts. Every account has its own mutex so that\n// unrelated transfers run in parallel.\ntype Bank struct {\n\taccounts map[string]*account\n\tjournal  Journal\n}\n\nfunc NewBank(balances map[string]int64, journal Journal) *Bank {\n\taccounts := make(map[string]*account, len(balances))\n\tfor id, cents := range balances {\n\t\taccounts[id] = &account{balance: cents}\n\t}\n\treturn &Bank{accounts: accounts, journal: journal}\n}\n\n// Balance returns the balance of an account in cents.\nfunc (b *Bank) Balance(id string) (int64, error) {\n\tacc, ok := b.accounts[id]\n\tif !ok {\n\t\treturn 0, ErrUnknownAccount\n\t}\n\tacc.mu.Lock()\n\tdefer acc.mu.Unlock()\n\treturn acc.balance, nil\n}\n\n// Transfer moves cents between two accounts atomically.\nfunc (b *Bank) Transfer(fromID, toID string, cents int64) error {\n\tif cents <= 0 {\n\t\treturn ErrBadAmount\n\t}\n\tif fromID == toID {\n\t\treturn ErrSameAccount\n\t}\n\tfrom, okFrom := b.accounts[fromID]\n\tto, okTo := b.accounts[toID]\n\tif !okFrom || !okTo {\n\t\treturn ErrUnknownAccount\n\t}\n\n\tfirst, second := from, to\n\tif toID < fromID {\n\t\tfirst, second = to, from\n\t}\n\tfirst.mu.Lock()\n\tdefer first.mu.Unlock()\n\tb.journal.Begin(fromID, toID, cents)\n\tsecond.mu.Lock()\n\tdefer second.mu.Unlock()\n\n\tif from.balance < cents {\n\t\treturn ErrInsufficient\n\t}\n\tfrom.balance -= cents\n\tto.balance += cents\n\treturn nil\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "Transfer locks the source account and then the destination account. When Alice pays Bob while Bob pays Alice, each goroutine holds its own source lock and waits forever for the other one's, a classic lock-ordering deadlock (the journal write between the two Lock calls just widens the window). The fix imposes one global order: always lock the account with the smaller id first, whichever side is the source. With a consistent order no cycle of waiters can form, and the balance update still happens while both locks are held."
+  ]
+}

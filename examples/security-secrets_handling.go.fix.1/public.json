@@ -1,0 +1,28 @@
+{
+  "id": "4c108a09-5345-4eee-8b7e-f745a0be0d2c",
+  "title": "SMS gateway client: credentials that redact in logs but not in JSON",
+  "name": "Gateway secret redaction",
+  "createdAt": "2026-11-29T02:45:29.075Z",
+  "durationMinutes": 19,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "We wrapped the SMS gateway auth token in a Secret type so it never shows up in logs, and the log lines do look right. But a customer pasted the output of our /debug/config admin endpoint into a public forum thread and it contained the full auth token. Signing and verifying callbacks work fine. Fix gateway/secret.go so the tests pass.",
+      "editable": [
+        "gateway/secret.go"
+      ],
+      "tests": [
+        {
+          "path": "gateway_test.go",
+          "content": "package tests\n\nimport (\n\t\"bytes\"\n\t\"context\"\n\t\"encoding/json\"\n\t\"errors\"\n\t\"fmt\"\n\t\"io\"\n\t\"log/slog\"\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"strings\"\n\t\"testing\"\n\n\t\"exercise/src/gateway\"\n)\n\nconst rawConfig = `{\"endpoint\":\"https://sms.example/v2\",\"account_id\":\"AC42\",\"auth_token\":\"tok-9f8e7d6c\",\"webhook_key\":\"whk-1a2b3c4d\"}`\n\nfunc load(t *testing.T) gateway.Config {\n\tt.Helper()\n\tc, err := gateway.LoadConfig([]byte(rawConfig))\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\treturn c\n}\n\nfunc TestConfigLoadsRealValues(t *testing.T) {\n\tc := load(t)\n\tif c.AuthToken.Reveal() != \"tok-9f8e7d6c\" || c.WebhookKey.Reveal() != \"whk-1a2b3c4d\" || c.Endpoint != \"https://sms.example/v2\" {\n\t\tt.Fatalf(\"config not loaded correctly: %+v\", c)\n\t}\n}\n\nfunc TestIncompleteConfigErrorDoesNotContainSecrets(t *testing.T) {\n\t_, err := gateway.LoadConfig([]byte(`{\"endpoint\":\"e\",\"account_id\":\"AC42\",\"auth_token\":\"tok-secret\"}`))\n\tif !errors.Is(err, gateway.ErrIncompleteConfig) || strings.Contains(err.Error(), \"tok-secret\") {\n\t\tt.Fatalf(\"unexpected error: %v\", err)\n\t}\n}\n\nfunc TestFormattingRedacts(t *testing.T) {\n\tc := load(t)\n\tfor _, out := range []string{fmt.Sprintf(\"%v\", c), fmt.Sprintf(\"%+v\", c), fmt.Sprintf(\"%#v\", c), fmt.Sprint(c.AuthToken)} {\n\t\tif strings.Contains(out, \"tok-9f8e7d6c\") || strings.Contains(out, \"whk-1a2b3c4d\") {\n\t\t\tt.Fatalf(\"secret leaked through fmt: %s\", out)\n\t\t}\n\t}\n}\n\nfunc TestStructuredLogsRedact(t *testing.T) {\n\tvar buf bytes.Buffer\n\tslog.New(slog.NewJSONHandler(&buf, nil)).Info(\"gateway ready\", \"account\", \"AC42\", \"token\", load(t).AuthToken)\n\tfmt.Print(\"log line: \", buf.String())\n\tif strings.Contains(buf.String(), \"tok-9f8e7d6c\") || strings.Contains(buf.String(), \"whk-1a2b3c4d\") {\n\t\tt.Fatalf(\"secret leaked into the log line\")\n\t}\n}\n\nfunc TestJSONEncodingOfConfigDoesNotLeak(t *testing.T) {\n\tout, err := json.Marshal(load(t))\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\tif strings.Contains(string(out), \"tok-9f8e7d6c\") || strings.Contains(string(out), \"whk-1a2b3c4d\") {\n\t\tt.Fatalf(\"json.Marshal(Config) leaked a secret: %s\", out)\n\t}\n\tif !strings.Contains(string(out), \"AC42\") {\n\t\tt.Fatalf(\"non-secret fields should still be present: %s\", out)\n\t}\n}\n\nfunc TestDebugEndpointHidesSecretsButShowsSettings(t *testing.T) {\n\trec := httptest.NewRecorder()\n\tgateway.DebugConfigHandler(load(t)).ServeHTTP(rec, httptest.NewRequest(\"GET\", \"/debug/config\", nil))\n\tbody := rec.Body.String()\n\tif strings.Contains(body, \"tok-9f8e7d6c\") || strings.Contains(body, \"whk-1a2b3c4d\") {\n\t\tt.Fatalf(\"/debug/config leaked credentials:\\n%s\", body)\n\t}\n\tif !strings.Contains(body, \"https://sms.example/v2\") || !strings.Contains(body, \"[REDACTED]\") {\n\t\tt.Fatalf(\"endpoint and a redaction marker should be visible:\\n%s\", body)\n\t}\n}\n\ntype recordingDoer struct{ req *http.Request }\n\nfunc (d *recordingDoer) Do(r *http.Request) (*http.Response, error) {\n\td.req = r\n\treturn &http.Response{StatusCode: 202, Body: io.NopCloser(strings.NewReader(\"\"))}, nil\n}\n\nfunc TestClientAuthenticatesWithTheRealToken(t *testing.T) {\n\td := &recordingDoer{}\n\tc := &gateway.Client{Config: load(t), HTTP: d}\n\tcode, err := c.Send(context.Background(), \"+31600000000\", \"hello\")\n\tif err != nil || code != 202 {\n\t\tt.Fatalf(\"code=%d err=%v\", code, err)\n\t}\n\tuser, pass, ok := d.req.BasicAuth()\n\tif !ok || user != \"AC42\" || pass != \"tok-9f8e7d6c\" {\n\t\tt.Fatalf(\"basic auth = %q/%q/%v\", user, pass, ok)\n\t}\n}\n\nfunc TestSignAndVerifyCallback(t *testing.T) {\n\tc := load(t)\n\tbody := []byte(`{\"msg\":\"m1\",\"status\":\"delivered\"}`)\n\tsig := gateway.Sign(c.WebhookKey, body)\n\tif err := gateway.VerifyCallback(c.WebhookKey, body, sig); err != nil {\n\t\tt.Fatalf(\"valid signature rejected: %v\", err)\n\t}\n\tif err := gateway.VerifyCallback(c.WebhookKey, []byte(`{\"msg\":\"m1\",\"status\":\"failed\"}`), sig); !errors.Is(err, gateway.ErrBadSignature) {\n\t\tt.Fatalf(\"tampered body accepted: %v\", err)\n\t}\n\tif err := gateway.VerifyCallback(c.WebhookKey, body, sig[:10]); !errors.Is(err, gateway.ErrBadSignature) {\n\t\tt.Fatalf(\"truncated signature accepted: %v\", err)\n\t}\n\tif err := gateway.VerifyCallback(c.AuthToken, body, sig); !errors.Is(err, gateway.ErrBadSignature) {\n\t\tt.Fatalf(\"signature made with another key accepted: %v\", err)\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.security.secrets_handling",
+    "backend.observability.logging_sensitive_data"
+  ]
+}

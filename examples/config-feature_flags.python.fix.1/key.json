@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "flags/rollout.py",
+          "content": "import zlib\n\nBUCKETS = 100\n\n\ndef bucket(flag_name, user_id):\n    return zlib.crc32(f\"{flag_name}:{user_id}\".encode()) % BUCKETS\n\n\ndef is_enabled_for(flag, user_id):\n    if not flag.enabled:\n        return False\n    if user_id in flag.allow_users:\n        return True\n    return bucket(flag.name, user_id) < flag.percent\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "bucket() derives a user's cohort from the built-in hash() of a string. Python randomizes string hashing per process (PYTHONHASHSEED), so the same user lands in a different bucket after every restart and on every server, and a 25% rollout flips users in and out. The fix uses zlib.crc32 over the UTF-8 bytes, which is stable across processes, platforms and Python versions, and is cheap enough for a per-request check. Including the flag name in the hashed key keeps cohorts independent between flags."
+  ]
+}

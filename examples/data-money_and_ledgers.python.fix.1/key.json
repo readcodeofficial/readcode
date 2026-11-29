@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "payouts/money.py",
+          "content": "from decimal import ROUND_HALF_UP, Decimal\n\nCENT = Decimal(\"0.01\")\nHUNDRED = Decimal(100)\n\n\ndef to_money(value):\n    \"\"\"Normalise a number or numeric string to a Decimal with exactly two places.\"\"\"\n    return Decimal(str(value)).quantize(CENT, rounding=ROUND_HALF_UP)\n\n\ndef percent_of(amount, rate_percent):\n    return to_money(Decimal(amount) * Decimal(rate_percent) / HUNDRED)\n\n\ndef format_money(amount):\n    sign = \"-\" if amount < 0 else \"\"\n    return f\"{sign}${abs(amount):,.2f}\"\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "Decimal.quantize() without a rounding argument uses the current context's rounding mode, which is ROUND_HALF_EVEN (banker's rounding). Exact half-cent commissions such as 0.125 therefore round to 0.12 when the previous digit is even, and the platform systematically under-collects on many small sales compared with the half-up rule in the contract. The fix passes rounding=ROUND_HALF_UP explicitly in to_money(), which every amount goes through. The ledger already computes the seller payout as gross minus the rounded fee, so it stays balanced."
+  ]
+}

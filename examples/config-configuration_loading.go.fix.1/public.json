@@ -1,0 +1,28 @@
+{
+  "id": "c269e43a-00c6-4cab-af13-2a163af194cb",
+  "title": "Webhook dispatcher: layering a JSON config file and environment overrides",
+  "name": "Webhook Config Loader",
+  "createdAt": "2026-11-29T02:37:00.319Z",
+  "durationMinutes": 19,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Ops set \"maxRetries\": 0 in the config file for the billing webhooks because the receiver is not idempotent, yet the dispatcher still retries failed deliveries three times. Separately, a config file that only sets batchSize now ships unsigned payloads, although signing is supposed to be on by default. Fix Load so the tests pass.",
+      "editable": [
+        "config/load.go"
+      ],
+      "tests": [
+        {
+          "path": "config_test.go",
+          "content": "package tests\n\nimport (\n\t\"errors\"\n\t\"testing\"\n\n\t\"exercise/src/config\"\n)\n\nfunc load(t *testing.T, file string, env map[string]string) config.Config {\n\tt.Helper()\n\tcfg, err := config.Load([]byte(file), env)\n\tif err != nil {\n\t\tt.Fatalf(\"Load(%q, %v) failed: %v\", file, env, err)\n\t}\n\treturn cfg\n}\n\nfunc TestEmptyFileGivesDefaults(t *testing.T) {\n\tcfg := load(t, \"\", nil)\n\tif cfg != config.Defaults() {\n\t\tt.Fatalf(\"got %+v, want defaults %+v\", cfg, config.Defaults())\n\t}\n}\n\nfunc TestFileOverridesOnlyWhatItSets(t *testing.T) {\n\tcfg := load(t, `{\"batchSize\":200}`, nil)\n\tt.Logf(\"effective config: %+v\", cfg)\n\twant := config.Defaults()\n\twant.BatchSize = 200\n\tif cfg != want {\n\t\tt.Fatalf(\"got %+v, want %+v (keys missing from the file must keep their defaults)\", cfg, want)\n\t}\n}\n\nfunc TestZeroRetriesFromFileIsHonoured(t *testing.T) {\n\tcfg := load(t, `{\"maxRetries\":0}`, nil)\n\tif cfg.MaxRetries != 0 {\n\t\tt.Fatalf(\"maxRetries = %d, want the explicit 0 from the file\", cfg.MaxRetries)\n\t}\n}\n\nfunc TestExplicitZeroTimeoutIsInvalid(t *testing.T) {\n\t_, err := config.Load([]byte(`{\"timeoutSeconds\":0}`), nil)\n\tif err == nil {\n\t\tt.Fatal(\"timeoutSeconds 0 was accepted, want a validation error\")\n\t}\n}\n\nfunc TestEnvOverridesFile(t *testing.T) {\n\tenv := map[string]string{\"HOOKS_ENDPOINT\": \"https://other.example.com\", \"HOOKS_BATCH_SIZE\": \"10\", \"HOOKS_SIGN\": \"false\"}\n\tcfg := load(t, `{\"batchSize\":200,\"maxRetries\":5}`, env)\n\tif cfg.Endpoint != \"https://other.example.com\" || cfg.BatchSize != 10 || cfg.MaxRetries != 5 || cfg.SignPayloads {\n\t\tt.Fatalf(\"got %+v\", cfg)\n\t}\n}\n\nfunc TestEnvZeroRetriesBeatsFile(t *testing.T) {\n\tcfg := load(t, `{\"maxRetries\":5}`, map[string]string{\"HOOKS_MAX_RETRIES\": \"0\"})\n\tif cfg.MaxRetries != 0 {\n\t\tt.Fatalf(\"maxRetries = %d, want 0 from the environment\", cfg.MaxRetries)\n\t}\n}\n\nfunc TestBadEnvValueIsRejected(t *testing.T) {\n\t_, err := config.Load(nil, map[string]string{\"HOOKS_MAX_RETRIES\": \"many\"})\n\tif err == nil {\n\t\tt.Fatal(\"non-numeric HOOKS_MAX_RETRIES was accepted\")\n\t}\n}\n\nfunc TestZeroRetriesMeansSingleAttempt(t *testing.T) {\n\tcfg := load(t, `{\"maxRetries\":0}`, nil)\n\tcalls := 0\n\td := config.NewDispatcher(cfg, func(endpoint string, body []byte) error {\n\t\tcalls++\n\t\treturn errors.New(\"503 from receiver\")\n\t})\n\tattempts, err := d.Deliver([]byte(\"invoice inv_1\"))\n\tt.Logf(\"attempts reported=%d, sender calls=%d, err=%v\", attempts, calls, err)\n\tif err == nil || calls != 1 || attempts != 1 {\n\t\tt.Fatalf(\"with maxRetries 0 the sender must be called exactly once, got %d calls\", calls)\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.config.configuration_loading",
+    "backend.api.serialization_and_deserialization"
+  ]
+}

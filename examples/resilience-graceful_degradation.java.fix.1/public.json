@@ -22,8 +22,6 @@
   ],
   "taxonomyVersion": "0.1.0",
   "concepts": [
-    "backend.resilience.graceful_degradation",
-    "backend.resilience.timeouts_and_retries",
-    "backend.concurrency.async_programming"
+    "backend.resilience.graceful_degradation"
   ]
 }

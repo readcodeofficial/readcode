@@ -1,0 +1,29 @@
+{
+  "id": "051a98fb-4f5e-4ade-9036-801a07877717",
+  "title": "Newsletter mailer: loading SMTP settings from environment variables with defaults",
+  "name": "Mailer settings loader",
+  "createdAt": "2026-11-29T02:37:06.117Z",
+  "durationMinutes": 20,
+  "language": "Python",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Staging uses a plaintext internal mail relay, so ops set MAIL_USE_TLS=false and MAIL_VERIFY_CERTS=0 in its environment. The mailer still tries to open a TLS session and every campaign dies with a handshake error, while production (which sets nothing and relies on the defaults) is fine. A typo like MAIL_USE_TLS=ture should be refused at startup just like a bad port is, rather than silently picked up. Fix mailer/settings.py so the tests pass.",
+      "editable": [
+        "mailer/settings.py"
+      ],
+      "tests": [
+        {
+          "path": "test_settings.py",
+          "content": "import unittest\n\nfrom mailer.campaign import send_campaign\nfrom mailer.settings import ConfigError, load_settings\nfrom mailer.smtp import FakeSmtpServer\n\n\ndef env(**extra):\n    base = {\"MAIL_HOST\": \"relay.internal\"}\n    base.update(extra)\n    return base\n\n\nclass SettingsTests(unittest.TestCase):\n    def test_defaults_when_nothing_is_set(self):\n        s = load_settings(env())\n        self.assertEqual((s.port, s.use_tls, s.verify_certs, s.max_batch), (587, True, True, 50))\n        self.assertEqual(s.timeout_seconds, 10.0)\n\n    def test_explicit_true_values(self):\n        for text in (\"true\", \"TRUE\", \"1\", \"yes\", \" on \"):\n            s = load_settings(env(MAIL_USE_TLS=text))\n            self.assertTrue(s.use_tls, text)\n\n    def test_false_spellings_switch_the_flag_off(self):\n        for text in (\"false\", \"False\", \"0\", \"no\", \"off\", \" FALSE \"):\n            s = load_settings(env(MAIL_USE_TLS=text, MAIL_VERIFY_CERTS=text))\n            print(f\"MAIL_USE_TLS={text!r} -> use_tls={s.use_tls}\")\n            self.assertFalse(s.use_tls, f\"MAIL_USE_TLS={text!r}\")\n            self.assertFalse(s.verify_certs, f\"MAIL_VERIFY_CERTS={text!r}\")\n\n    def test_unrecognised_boolean_is_rejected(self):\n        with self.assertRaises(ConfigError):\n            load_settings(env(MAIL_USE_TLS=\"ture\"))\n\n    def test_bad_numbers_are_rejected(self):\n        for key, value in ((\"MAIL_PORT\", \"http\"), (\"MAIL_PORT\", \"70000\"), (\"MAIL_MAX_BATCH\", \"0\"), (\"MAIL_TIMEOUT\", \"-1\")):\n            with self.assertRaises(ConfigError, msg=f\"{key}={value}\"):\n                load_settings(env(**{key: value}))\n\n    def test_host_is_required(self):\n        with self.assertRaises(ConfigError):\n            load_settings({})\n\n    def test_campaign_uses_tls_with_defaults_and_batches(self):\n        server = FakeSmtpServer(supports_tls=True)\n        sent = send_campaign(env(MAIL_MAX_BATCH=\"2\"), server, \"Hello\", [f\"u{i}@example.com\" for i in range(5)])\n        self.assertEqual(sent, 5)\n        self.assertEqual(len(server.connections), 3)\n        self.assertTrue(all(c[\"use_tls\"] and c[\"verify_certs\"] for c in server.connections))\n\n    def test_staging_relay_without_tls(self):\n        server = FakeSmtpServer(supports_tls=False)\n        staging = env(MAIL_USE_TLS=\"false\", MAIL_VERIFY_CERTS=\"0\", MAIL_PORT=\"25\")\n        sent = send_campaign(staging, server, \"Hello\", [\"a@example.com\", \"b@example.com\"])\n        self.assertEqual(sent, 2)\n        self.assertEqual(server.connections[0][\"port\"], 25)\n        self.assertFalse(server.connections[0][\"verify_certs\"])\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.config.defaults_and_validation",
+    "backend.config.environment_specific_behaviour",
+    "backend.integrations.third_party_adapters"
+  ]
+}

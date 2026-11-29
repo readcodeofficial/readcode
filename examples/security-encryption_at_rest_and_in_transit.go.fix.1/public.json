@@ -1,0 +1,28 @@
+{
+  "id": "4d393696-f1a4-4f70-97c3-b54e00d132f5",
+  "title": "Vault for stored payment-method tokens using AES-GCM",
+  "name": "Token Vault Cipher",
+  "createdAt": "2026-11-29T02:44:23.891Z",
+  "durationMinutes": 20,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "A security review of the token vault found that every stored record starts with the same 12 bytes, and that two customers who saved the same token have byte-for-byte identical ciphertext. Decryption works fine. Fix NewCipher/Seal so the tests pass.",
+      "editable": [
+        "vault/cipher.go"
+      ],
+      "tests": [
+        {
+          "path": "vault_test.go",
+          "content": "package tests\n\nimport (\n\t\"bytes\"\n\t\"encoding/base64\"\n\t\"errors\"\n\t\"strings\"\n\t\"testing\"\n\n\t\"exercise/src/vault\"\n)\n\nfunc key(b byte) []byte {\n\treturn bytes.Repeat([]byte{b}, 32)\n}\n\nfunc newCipher(t *testing.T, b byte) *vault.Cipher {\n\tt.Helper()\n\tc, err := vault.NewCipher(key(b))\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\treturn c\n}\n\nfunc TestKeyMustBe32Bytes(t *testing.T) {\n\tif _, err := vault.NewCipher([]byte(\"too short\")); err == nil {\n\t\tt.Fatal(\"a 9-byte key was accepted\")\n\t}\n}\n\nfunc TestRoundTrip(t *testing.T) {\n\tc := newCipher(t, 1)\n\tblob, err := c.Seal([]byte(\"tok_live_4242\"), []byte(\"cust-1\"))\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\tplain, err := c.Open(blob, []byte(\"cust-1\"))\n\tif err != nil || string(plain) != \"tok_live_4242\" {\n\t\tt.Fatalf(\"Open = %q, %v\", plain, err)\n\t}\n}\n\nfunc TestSamePlaintextSealsToDifferentCiphertexts(t *testing.T) {\n\tc := newCipher(t, 1)\n\ta, _ := c.Seal([]byte(\"tok_live_4242\"), []byte(\"cust-1\"))\n\tb, _ := c.Seal([]byte(\"tok_live_4242\"), []byte(\"cust-1\"))\n\tt.Logf(\"first blob  %x\", a)\n\tt.Logf(\"second blob %x\", b)\n\tif bytes.Equal(a, b) {\n\t\tt.Fatal(\"sealing the same plaintext twice produced identical output\")\n\t}\n}\n\nfunc TestNonceIsNeverReused(t *testing.T) {\n\tc := newCipher(t, 2)\n\tseen := map[string]int{}\n\tfor i := 0; i < 200; i++ {\n\t\tblob, err := c.Seal([]byte(\"tok\"), nil)\n\t\tif err != nil {\n\t\t\tt.Fatal(err)\n\t\t}\n\t\tnonce := string(blob[:12])\n\t\tif prev, dup := seen[nonce]; dup {\n\t\t\tt.Fatalf(\"seal #%d used the same nonce as seal #%d\", i, prev)\n\t\t}\n\t\tseen[nonce] = i\n\t}\n}\n\nfunc TestTamperedCiphertextIsRejected(t *testing.T) {\n\tc := newCipher(t, 1)\n\tblob, _ := c.Seal([]byte(\"tok_live_4242\"), []byte(\"cust-1\"))\n\tblob[len(blob)-1] ^= 0x01\n\tif _, err := c.Open(blob, []byte(\"cust-1\")); err == nil {\n\t\tt.Fatal(\"a modified blob was decrypted without error\")\n\t}\n}\n\nfunc TestWrongKeyCannotOpen(t *testing.T) {\n\tblob, _ := newCipher(t, 1).Seal([]byte(\"tok_live_4242\"), nil)\n\tif _, err := newCipher(t, 9).Open(blob, nil); err == nil {\n\t\tt.Fatal(\"a different key decrypted the blob\")\n\t}\n}\n\nfunc TestShortBlobIsRejected(t *testing.T) {\n\t_, err := newCipher(t, 1).Open([]byte{1, 2, 3}, nil)\n\tif !errors.Is(err, vault.ErrCiphertextTooShort) {\n\t\tt.Fatalf(\"err = %v, want ErrCiphertextTooShort\", err)\n\t}\n}\n\nfunc TestStoreKeepsTokensEncryptedAndBoundToRecord(t *testing.T) {\n\ts := vault.NewStore(newCipher(t, 3))\n\tif err := s.Put(\"cust-1\", \"tok_live_4242\"); err != nil {\n\t\tt.Fatal(err)\n\t}\n\ts.Put(\"cust-2\", \"tok_live_4242\")\n\tif strings.Contains(s.RawRow(\"cust-1\"), \"tok_live\") {\n\t\tt.Fatal(\"the stored row contains the plaintext token\")\n\t}\n\tif s.RawRow(\"cust-1\") == s.RawRow(\"cust-2\") {\n\t\tt.Fatal(\"two customers with the same token have identical stored rows\")\n\t}\n\tif got, err := s.Get(\"cust-1\"); err != nil || got != \"tok_live_4242\" {\n\t\tt.Fatalf(\"Get = %q, %v\", got, err)\n\t}\n\traw, _ := base64.StdEncoding.DecodeString(s.RawRow(\"cust-1\"))\n\tif len(raw) == 0 {\n\t\tt.Fatal(\"stored row is not base64\")\n\t}\n\ts.Replace(\"cust-3\", s.RawRow(\"cust-1\"))\n\tif _, err := s.Get(\"cust-3\"); err == nil {\n\t\tt.Fatal(\"a row copied to another record decrypted successfully\")\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.security.encryption_at_rest_and_in_transit",
+    "backend.security.secrets_handling"
+  ]
+}

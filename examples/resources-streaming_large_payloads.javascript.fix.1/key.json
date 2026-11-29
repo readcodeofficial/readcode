@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "manifest/lineSplitter.js",
+          "content": "import { Transform } from \"node:stream\";\nimport { StringDecoder } from \"node:string_decoder\";\n\nexport function createLineSplitter({ maxLineChars = 64 * 1024 } = {}) {\n  let tail = \"\";\n  const decoder = new StringDecoder(\"utf8\");\n  return new Transform({\n    readableObjectMode: true,\n    transform(chunk, _encoding, callback) {\n      tail += decoder.write(chunk);\n      const lines = tail.split(\"\\n\");\n      tail = lines.pop();\n      for (const line of lines) {\n        const clean = line.endsWith(\"\\r\") ? line.slice(0, -1) : line;\n        if (clean.length > 0) this.push(clean);\n      }\n      if (tail.length > maxLineChars) {\n        callback(new Error(`line longer than ${maxLineChars} characters`));\n        return;\n      }\n      callback();\n    },\n    flush(callback) {\n      tail += decoder.end();\n      const last = tail.endsWith(\"\\r\") ? tail.slice(0, -1) : tail;\n      if (last.trim().length > 0) this.push(last);\n      callback();\n    },\n  });\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "The splitter decodes every incoming chunk on its own with chunk.toString('utf8'). Network and file chunks are cut at arbitrary byte offsets, so a multi-byte character such as 'ü' or a CJK character can be split between two chunks, and each half decodes to U+FFFD replacement characters. That is why the corruption depends on chunk sizes and moves around between uploads. The fix keeps a StringDecoder for the stream: write() holds back incomplete trailing bytes until the next chunk completes them, and end() in flush emits anything left over."
+  ]
+}

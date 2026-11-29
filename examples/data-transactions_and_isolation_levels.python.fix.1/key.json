@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "wallet/ledger.py",
+          "content": "import sqlite3\nfrom dataclasses import dataclass\n\nfrom wallet.errors import InsufficientFunds, UnknownAccount, WalletError\n\n\n@dataclass\nclass TransferResult:\n    ok: bool\n    error: str = \"\"\n\n\nclass Ledger:\n    def __init__(self, conn):\n        self.conn = conn\n\n    def balance(self, account_id):\n        row = self.conn.execute(\n            \"SELECT balance_cents FROM accounts WHERE id = ?\", (account_id,)\n        ).fetchone()\n        if row is None:\n            raise UnknownAccount(account_id)\n        return row[\"balance_cents\"]\n\n    def deposit(self, account_id, cents):\n        cur = self.conn.execute(\n            \"UPDATE accounts SET balance_cents = balance_cents + ? WHERE id = ?\",\n            (cents, account_id),\n        )\n        if cur.rowcount == 0:\n            raise UnknownAccount(account_id)\n        self.conn.commit()\n\n    def transfer(self, src, dst, cents):\n        try:\n            cur = self.conn.execute(\n                \"UPDATE accounts SET balance_cents = balance_cents - ? WHERE id = ?\",\n                (cents, src),\n            )\n            if cur.rowcount == 0:\n                raise UnknownAccount(src)\n            cur = self.conn.execute(\n                \"UPDATE accounts SET balance_cents = balance_cents + ? WHERE id = ?\",\n                (cents, dst),\n            )\n            if cur.rowcount == 0:\n                raise UnknownAccount(dst)\n            self.conn.execute(\n                \"INSERT INTO transfers (src, dst, cents) VALUES (?, ?, ?)\",\n                (src, dst, cents),\n            )\n            self.conn.commit()\n            return TransferResult(True)\n        except sqlite3.IntegrityError:\n            self.conn.rollback()\n            return TransferResult(False, str(InsufficientFunds(src)))\n        except WalletError as exc:\n            self.conn.rollback()\n            return TransferResult(False, str(exc))\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "sqlite3 opens a transaction implicitly on the first UPDATE and keeps it open until commit() or rollback(). transfer() debits the payer, then discovers the payee does not exist and returns a failure result, but never rolls back, so the debit sits in the open transaction. The next successful write on that connection (here deposit()) calls commit() and makes the half-finished transfer permanent. Overdrafts looked fine only because the CHECK constraint rejects the debit statement itself, leaving nothing pending. The fix rolls the transaction back in each failure path so a failed transfer leaves no trace."
+  ]
+}

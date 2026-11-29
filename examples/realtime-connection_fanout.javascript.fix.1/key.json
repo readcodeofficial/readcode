@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "auction/hub.js",
+          "content": "import { encode } from \"./protocol.js\";\n\nconst OPEN = 1;\n\nexport function createHub({ highWaterBytes = 1024, maxStrikes = 3 } = {}) {\n  const rooms = new Map();\n  const strikes = new Map();\n\n  function subscribe(socket, room) {\n    if (!rooms.has(room)) rooms.set(room, new Set());\n    rooms.get(room).add(socket);\n  }\n\n  function unsubscribe(socket, room) {\n    const members = rooms.get(room);\n    if (!members) return;\n    members.delete(socket);\n    if (members.size === 0) rooms.delete(room);\n  }\n\n  function disconnect(socket) {\n    for (const room of [...rooms.keys()]) unsubscribe(socket, room);\n    strikes.delete(socket);\n  }\n\n  function publish(room, message, { except } = {}) {\n    const members = rooms.get(room);\n    const report = { delivered: 0, skipped: 0, closed: 0 };\n    if (!members) return report;\n    const payload = encode(message);\n\n    for (const socket of [...members]) {\n      if (socket === except) continue;\n      if (socket.readyState !== OPEN) {\n        disconnect(socket);\n        continue;\n      }\n      if (socket.bufferedAmount > highWaterBytes) {\n        const count = (strikes.get(socket) ?? 0) + 1;\n        strikes.set(socket, count);\n        report.skipped += 1;\n        if (count >= maxStrikes) {\n          socket.close(1013, \"too slow\");\n          disconnect(socket);\n          report.closed += 1;\n        }\n        continue;\n      }\n      strikes.delete(socket);\n      socket.send(payload);\n      report.delivered += 1;\n    }\n    return report;\n  }\n\n  function members(room) {\n    return rooms.has(room) ? rooms.get(room).size : 0;\n  }\n\n  return { subscribe, unsubscribe, disconnect, publish, members };\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "The hub protects itself from slow consumers by skipping any socket whose bufferedAmount is over the high-water mark, and closing it after repeated strikes. But after recording the strike it exits the whole fan-out loop with break, so every subscriber that comes after the slow one in the room's iteration order silently misses the message. That matches the symptom of late joiners missing bids whenever a slow client is present. The fix uses continue so only the slow socket is skipped and the remaining members are still served."
+  ]
+}

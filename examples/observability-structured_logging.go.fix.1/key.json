@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "reservations/service.go",
+          "content": "package reservations\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"log/slog\"\n)\n\ntype Request struct {\n\tGuestID  string\n\tRoomType string\n\tNights   int\n}\n\ntype Reservation struct {\n\tID       string\n\tGuestID  string\n\tRoomType string\n\tNights   int\n}\n\ntype Service struct {\n\tlog *slog.Logger\n\tinv *Inventory\n}\n\nfunc NewService(log *slog.Logger, inv *Inventory) *Service {\n\treturn &Service{log: log, inv: inv}\n}\n\nfunc (s *Service) Reserve(ctx context.Context, req Request) (Reservation, error) {\n\tlog := s.log.With(\"guest_id\", req.GuestID, \"room_type\", req.RoomType)\n\n\tlog.Info(\"reservation requested\", \"nights\", req.Nights)\n\tid, err := s.inv.Take(req.RoomType, req.Nights)\n\tif err != nil {\n\t\tlog.Error(\"no availability\", \"err\", err)\n\t\treturn Reservation{}, err\n\t}\n\tlog.Info(\"reserved\", \"reservation_id\", id)\n\treturn Reservation{ID: id, GuestID: req.GuestID, RoomType: req.RoomType, Nights: req.Nights}, nil\n}\n\nfunc (s *Service) Cancel(ctx context.Context, r Reservation) error {\n\tlog := s.log.With(\"guest_id\", r.GuestID, \"room_type\", r.RoomType, \"reservation_id\", r.ID)\n\tif err := s.inv.Release(r.ID); err != nil {\n\t\tlog.Error(\"cancel failed\", \"err\", err)\n\t\treturn fmt.Errorf(\"cancel %s: %w\", r.ID, err)\n\t}\n\tlog.Info(\"cancelled\")\n\treturn nil\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "slog.Logger.With does not modify the logger it is called on; it returns a new logger carrying the extra attributes. Reserve calls log.With(...) and throws the result away, then keeps logging through the original s.log, so none of the lines get guest_id or room_type. Cancel assigns the result (log := s.log.With(...)) and therefore works. Assigning the derived logger in Reserve fixes it for every later line in the function."
+  ]
+}

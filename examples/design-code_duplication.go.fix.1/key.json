@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "pricing/checkout.go",
+          "content": "package pricing\n\nimport \"fmt\"\n\n// Gateway captures a card payment.\ntype Gateway interface {\n\tCharge(orderRef string, cents int64) error\n}\n\ntype Receipt struct {\n\tOrderRef string\n\tTotals   Totals\n}\n\ntype Checkout struct {\n\tgateway Gateway\n\tseq     int\n}\n\nfunc NewCheckout(g Gateway) *Checkout {\n\treturn &Checkout{gateway: g}\n}\n\n// Charge prices the cart and captures the payment.\nfunc (c *Checkout) Charge(cart Cart) (Receipt, error) {\n\tt, err := Quote(cart)\n\tif err != nil {\n\t\treturn Receipt{}, err\n\t}\n\n\tc.seq++\n\tref := fmt.Sprintf(\"ord-%04d\", c.seq)\n\tif err := c.gateway.Charge(ref, t.Total); err != nil {\n\t\treturn Receipt{}, fmt.Errorf(\"charge %s: %w\", ref, err)\n\t}\n\treturn Receipt{OrderRef: ref, Totals: t}, nil\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "Charge carries its own copy of the totals arithmetic from Quote, written before the rule that tax applies to the discounted subtotal. The copy computes tax on the full subtotal and subtracts the discount afterwards, so any coupon order is overcharged by the tax on the discount. Deleting the copy and charging Quote(cart).Total makes the preview and the charge the same code, so they cannot drift again."
+  ]
+}

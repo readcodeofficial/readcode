@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "dunning/testing.py",
+          "content": "from dataclasses import dataclass, field\nfrom datetime import date, timedelta\n\nfrom dunning.reminders import MailerError\n\n\n@dataclass\nclass RecordingMailer:\n    \"\"\"In-memory mailer that records what it was asked to send.\"\"\"\n\n    sent: list = field(default_factory=list)\n    fail_for: set = field(default_factory=set)\n\n    def send(self, to, subject, body):\n        if to in self.fail_for:\n            raise MailerError(f\"mailbox unavailable for {to}\")\n        self.sent.append((to, subject, body))\n\n    def recipients(self):\n        return [to for to, _, _ in self.sent]\n\n\n@dataclass\nclass FakeClock:\n    current: date = date(2025, 3, 1)\n\n    def today(self):\n        return self.current\n\n    def advance(self, days):\n        self.current = self.current + timedelta(days=days)\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "In a dataclass only annotated class attributes become fields. `sent = []` has no annotation, so it is an ordinary class attribute: a single list shared by every RecordingMailer instance, and `self.sent.append(...)` mutates that shared list. Emails from one test therefore leak into the next test's assertions, and results depend on test order. Declaring `sent: list = field(default_factory=list)` makes it a real field with a fresh list per instance, so each test starts with an empty mailbox."
+  ]
+}

@@ -23,7 +23,6 @@
   "taxonomyVersion": "0.1.0",
   "concepts": [
     "backend.data.optimistic_vs_pessimistic_locking",
-    "backend.api.concurrency_control_etags",
     "backend.concurrency.race_conditions"
   ]
 }

@@ -10,7 +10,7 @@
 //   fix/**     optional full fixed versions of the editable files (else `patch` is applied to them)
 //
 // Usage:
-//   node pipeline/src/checkRunnable.ts --examples <dir> [--filter <substring>]          re-check the bank's runnable exercises
+//   node pipeline/src/checkRunnable.ts --examples <dir> [--filter <s,s,...>]          re-check the bank's runnable exercises
 //   node pipeline/src/checkRunnable.ts --gen <dir> [--filter <s>] [--write --out <dir>] check (and write) authored exercises
 // Options: --tests <min>-<max> (default 6-8) for --gen; --concurrency <n> (default 3).
 
@@ -40,6 +40,9 @@ if (!values.examples === !values.gen || (values.write && !values.out)) {
     process.exit(1);
 }
 const [minTests, maxTests] = values.tests!.split("-").map(Number);
+const TAXONOMY_LABELS = new Set<string>(
+    JSON.parse(readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..", "taxonomy", "v0.1.0.json"), "utf8")).labels,
+);
 
 const walk = (dir: string, base = dir): SourceFile[] =>
     !existsSync(dir)
@@ -82,6 +85,11 @@ function fromBank(dir: string, name: string): Exercise | null {
 function fromGen(dir: string, name: string): Exercise {
     const g = path.join(dir, name);
     const meta = JSON.parse(readFileSync(path.join(g, "meta.json"), "utf8"));
+    // concepts must be real taxonomy labels, with the folder's topic first (plans and filters count them)
+    const unknown = (meta.concepts as string[]).filter((c) => !TAXONOMY_LABELS.has(c));
+    if (unknown.length) throw new Error(`${name}: concepts not in the taxonomy: ${unknown.join(", ")}`);
+    const target = `backend.${name.split(".")[0].replace("-", ".")}`;
+    if (meta.concepts[0] !== target) throw new Error(`${name}: concepts[0] should be ${target}`);
     const src = walk(path.join(g, "src"));
     const tests = walk(path.join(g, "tests"));
     const solution: SourceFile[] = meta.fix.editable.map((p: string) => {
@@ -143,7 +151,7 @@ async function check(ex: Exercise): Promise<{ ok: boolean; line: string; detail?
 
 const root = (values.examples ?? values.gen)!;
 const names = readdirSync(root, { withFileTypes: true })
-    .filter((e) => e.isDirectory() && !e.name.startsWith(".") && e.name.includes(values.filter!))
+    .filter((e) => e.isDirectory() && !e.name.startsWith(".") && values.filter!.split(",").some((f) => e.name.includes(f)))
     .map((e) => e.name)
     .sort();
 const exercises: Exercise[] = [];

@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "invoicing/BatchInvoicer.java",
+          "content": "package invoicing;\n\nimport java.util.HashMap;\nimport java.util.List;\nimport java.util.Map;\n\npublic class BatchInvoicer {\n\n    private final TaxRateSource source;\n\n    public BatchInvoicer(TaxRateSource source) {\n        this.source = source;\n    }\n\n    public InvoiceTotal priceBatch(List<LineItem> lines) {\n        long net = 0;\n        long tax = 0;\n        Map<String, Map<String, Integer>> ratesByRegion = new HashMap<>();\n        for (LineItem line : lines) {\n            Map<String, Integer> rates = ratesByRegion.computeIfAbsent(line.region(), source::ratesFor);\n            Integer basisPoints = rates.get(line.category());\n            if (basisPoints == null) {\n                throw new IllegalArgumentException(\n                        \"no tax rate for category \" + line.category() + \" in \" + line.region());\n            }\n            net += line.netCents();\n            tax += (line.netCents() * basisPoints + 5_000) / 10_000;\n        }\n        return new InvoiceTotal(net, tax);\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "priceBatch calls TaxRateSource.ratesFor(region) inside the per-line loop, so a batch of N lines performs N table loads even though only a few distinct regions exist. The loads are the dominant cost and scale with line count rather than region count. The fix memoises the rate table per region for the duration of one batch (a local map with computeIfAbsent), giving one load per region. The cache is deliberately local to the call so rate changes between batches are still picked up."
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "webhook/boundary.go",
+          "content": "package webhook\n\nimport (\n\t\"fmt\"\n\t\"net/http\"\n)\n\n// Recover turns a panic in any handler below it into a logged 500 response.\nfunc Recover(next http.Handler, log Logger) http.Handler {\n\treturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n\t\tdefer recoverPanic(w, r, log)\n\t\tnext.ServeHTTP(w, r)\n\t})\n}\n\nfunc recoverPanic(w http.ResponseWriter, r *http.Request, log Logger) {\n\trec := recover()\n\tif rec == nil {\n\t\treturn\n\t}\n\tif rec == http.ErrAbortHandler {\n\t\tpanic(rec)\n\t}\n\tlog.Errorf(\"panic serving %s %s: %v\", r.Method, r.URL.Path, rec)\n\tw.Header().Set(\"Content-Type\", \"application/json\")\n\tw.WriteHeader(http.StatusInternalServerError)\n\tfmt.Fprint(w, `{\"error\":\"internal error\"}`)\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "recover only stops a panic when it is called directly by the deferred function. Here the deferred function is an anonymous closure that calls recoverPanic, so the recover() inside recoverPanic is one call level too deep and always returns nil: the panic keeps unwinding and no 500 is written. Deferring recoverPanic itself makes it the deferred function, so its recover() catches the panic, the request is logged, and a clean JSON 500 goes back to the provider."
+  ]
+}

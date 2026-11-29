@@ -23,7 +23,6 @@
   "taxonomyVersion": "0.1.0",
   "concepts": [
     "backend.caching.cache_stampedes",
-    "backend.caching.ttls_and_expiry",
-    "backend.concurrency.goroutines_and_channels"
+    "backend.caching.ttls_and_expiry"
   ]
 }

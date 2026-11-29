@@ -23,7 +23,6 @@
   "taxonomyVersion": "0.1.0",
   "concepts": [
     "backend.messaging.at_least_once_delivery",
-    "backend.messaging.queues_and_consumers",
-    "backend.errors.exception_handling"
+    "backend.messaging.queues_and_consumers"
   ]
 }

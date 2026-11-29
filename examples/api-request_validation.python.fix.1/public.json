@@ -1,0 +1,28 @@
+{
+  "id": "7f43de63-a8e4-4669-96df-51c25790f39d",
+  "title": "Ticket order endpoint: validating a JSON payload before reserving seats",
+  "name": "Order payload validation",
+  "createdAt": "2026-11-29T02:34:59.673Z",
+  "durationMinutes": 20,
+  "language": "Python",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Box office reports two odd orders. A mobile client bug sent `\"quantity\": true` and the API happily sold one ticket instead of answering 400, and another client sent `\"seat_hold_minutes\": false` and got a normal order with no hold and no complaint. The validator is supposed to accept only real integers for numeric fields. Fix ticketing/validation.py so the tests pass.",
+      "editable": [
+        "ticketing/validation.py"
+      ],
+      "tests": [
+        {
+          "path": "test_orders.py",
+          "content": "import unittest\n\nfrom ticketing.handlers import create_order\nfrom ticketing.inventory import Inventory\n\n\ndef good(**overrides):\n    payload = {\"event_id\": \"jazz-night\", \"email\": \"fan@example.com\", \"quantity\": 2}\n    payload.update(overrides)\n    return payload\n\n\nclass OrderTests(unittest.TestCase):\n    def setUp(self):\n        self.inventory = Inventory({\"jazz-night\": 10})\n\n    def test_valid_order_is_created_and_priced(self):\n        status, body = create_order(good(section=\"balcony\"), self.inventory)\n        self.assertEqual(status, 201)\n        self.assertEqual(body[\"total_cents\"], 6000)\n        self.assertEqual(self.inventory.remaining(\"jazz-night\"), 8)\n\n    def test_missing_fields_are_reported_together(self):\n        status, body = create_order({}, self.inventory)\n        self.assertEqual(status, 400)\n        self.assertEqual(sorted(body[\"errors\"]), [\"email\", \"event_id\", \"quantity\"])\n\n    def test_quantity_limits(self):\n        for quantity, expected in ((0, \"must be at least 1\"), (9, \"must be at most 8\")):\n            status, body = create_order(good(quantity=quantity), self.inventory)\n            self.assertEqual(status, 400)\n            self.assertEqual(body[\"errors\"][\"quantity\"], expected)\n\n    def test_boolean_quantity_is_rejected(self):\n        status, body = create_order(good(quantity=True), self.inventory)\n        print(\"response for quantity=true:\", status, body)\n        self.assertEqual(status, 400, \"quantity=true must not be accepted as 1\")\n        self.assertEqual(body[\"errors\"][\"quantity\"], \"must be an integer\")\n        self.assertEqual(self.inventory.remaining(\"jazz-night\"), 10, \"no seats may be reserved\")\n\n    def test_boolean_hold_minutes_is_rejected(self):\n        status, body = create_order(good(seat_hold_minutes=False), self.inventory)\n        self.assertEqual(status, 400, \"seat_hold_minutes=false must not be accepted as 0\")\n        self.assertIn(\"seat_hold_minutes\", body[\"errors\"])\n\n    def test_floats_and_strings_are_not_integers(self):\n        for bad in (2.0, \"2\", None):\n            status, body = create_order(good(quantity=bad), self.inventory)\n            self.assertEqual(status, 400, f\"quantity={bad!r}\")\n            self.assertEqual(body[\"errors\"][\"quantity\"], \"must be an integer\", f\"quantity={bad!r}\")\n\n    def test_optional_hold_minutes_accepts_integers(self):\n        status, body = create_order(good(seat_hold_minutes=15), self.inventory)\n        self.assertEqual(status, 201)\n        self.assertEqual(body[\"order\"][\"seat_hold_minutes\"], 15)\n\n    def test_sold_out_returns_conflict(self):\n        status, body = create_order(good(quantity=8), Inventory({\"jazz-night\": 5}))\n        self.assertEqual((status, body), (409, {\"error\": \"sold_out\"}))\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.api.request_validation",
+    "backend.testing.unit_test_design"
+  ]
+}

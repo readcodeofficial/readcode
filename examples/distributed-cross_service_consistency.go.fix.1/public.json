@@ -1,0 +1,28 @@
+{
+  "id": "c7ece933-6e8c-4390-a630-5462d2c033dd",
+  "title": "Order service publishing events through a transactional outbox",
+  "name": "Order Outbox",
+  "createdAt": "2026-11-29T02:38:43.033Z",
+  "durationMinutes": 20,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Inventory is out of sync: a handful of orders exist in the orders table but inventory never received an orders.placed event for them. They all happened during a database hiccup, and when the customers retried, checkout told them the order already existed. Fix PlaceOrder so the tests pass.",
+      "editable": [
+        "outbox/orders.go"
+      ],
+      "tests": [
+        {
+          "path": "outbox_test.go",
+          "content": "package tests\n\nimport (\n\t\"errors\"\n\t\"testing\"\n\n\t\"exercise/src/outbox\"\n)\n\ntype fakeBroker struct {\n\tgot     []string\n\tfailFor string\n}\n\nfunc (b *fakeBroker) Publish(topic, key, payload string) error {\n\tif key == b.failFor {\n\t\treturn errors.New(\"broker unavailable\")\n\t}\n\tb.got = append(b.got, topic+\"|\"+key+\"|\"+payload)\n\treturn nil\n}\n\nfunc TestPlacedOrderQueuesOneEvent(t *testing.T) {\n\tstore := outbox.NewStore()\n\tsvc := outbox.NewOrderService(store)\n\tif err := svc.PlaceOrder(\"o-1\", \"acme\", 4200); err != nil {\n\t\tt.Fatal(err)\n\t}\n\tpending := store.Pending()\n\tif len(pending) != 1 || pending[0].Topic != \"orders.placed\" || pending[0].Key != \"o-1\" {\n\t\tt.Fatalf(\"pending = %+v\", pending)\n\t}\n\twant := `{\"orderId\":\"o-1\",\"customer\":\"acme\",\"cents\":4200}`\n\tif pending[0].Payload != want {\n\t\tt.Fatalf(\"payload = %s, want %s\", pending[0].Payload, want)\n\t}\n}\n\nfunc TestInvalidOrderIsRejected(t *testing.T) {\n\tstore := outbox.NewStore()\n\terr := outbox.NewOrderService(store).PlaceOrder(\"o-1\", \"acme\", 0)\n\tif !errors.Is(err, outbox.ErrInvalidOrder) || len(store.Pending()) != 0 {\n\t\tt.Fatalf(\"err = %v, pending = %v\", err, store.Pending())\n\t}\n}\n\nfunc TestDuplicateOrderQueuesNoSecondEvent(t *testing.T) {\n\tstore := outbox.NewStore()\n\tsvc := outbox.NewOrderService(store)\n\tsvc.PlaceOrder(\"o-1\", \"acme\", 4200)\n\terr := svc.PlaceOrder(\"o-1\", \"acme\", 4200)\n\tif !errors.Is(err, outbox.ErrDuplicateOrder) || len(store.Pending()) != 1 {\n\t\tt.Fatalf(\"err = %v, pending = %d, want a duplicate error and still one event\", err, len(store.Pending()))\n\t}\n}\n\nfunc TestOrderIsNotSavedWhenOutboxInsertFails(t *testing.T) {\n\tstore := outbox.NewStore()\n\tstore.FailOutboxInserts(errors.New(\"connection reset\"))\n\terr := outbox.NewOrderService(store).PlaceOrder(\"o-7\", \"acme\", 999)\n\tif err == nil {\n\t\tt.Fatal(\"PlaceOrder reported success although the event could not be queued\")\n\t}\n\tif _, ok := store.GetOrder(\"o-7\"); ok {\n\t\tt.Fatal(\"order o-7 was committed without its outbox event\")\n\t}\n}\n\nfunc TestRetryAfterOutboxFailureQueuesTheEvent(t *testing.T) {\n\tstore := outbox.NewStore()\n\tsvc := outbox.NewOrderService(store)\n\tstore.FailOutboxInserts(errors.New(\"connection reset\"))\n\tsvc.PlaceOrder(\"o-7\", \"acme\", 999)\n\tstore.FailOutboxInserts(nil)\n\n\tif err := svc.PlaceOrder(\"o-7\", \"acme\", 999); err != nil {\n\t\tt.Fatalf(\"client retry failed: %v\", err)\n\t}\n\tbroker := &fakeBroker{}\n\tsent, err := outbox.NewRelay(store, broker).Flush()\n\tt.Logf(\"relay sent %d event(s): %v\", sent, broker.got)\n\tif err != nil || sent != 1 {\n\t\tt.Fatalf(\"sent = %d, err = %v, want exactly one orders.placed event\", sent, err)\n\t}\n}\n\nfunc TestRelayPublishesInOrderAndMarksPublished(t *testing.T) {\n\tstore := outbox.NewStore()\n\tsvc := outbox.NewOrderService(store)\n\tsvc.PlaceOrder(\"o-1\", \"acme\", 100)\n\tsvc.PlaceOrder(\"o-2\", \"globex\", 200)\n\tbroker := &fakeBroker{}\n\trelay := outbox.NewRelay(store, broker)\n\tsent, err := relay.Flush()\n\tif err != nil || sent != 2 || len(broker.got) != 2 || broker.got[0][:18] != \"orders.placed|o-1|\" {\n\t\tt.Fatalf(\"sent=%d err=%v got=%v\", sent, err, broker.got)\n\t}\n\tif again, _ := relay.Flush(); again != 0 || len(store.Pending()) != 0 {\n\t\tt.Fatalf(\"second flush sent %d, pending %d\", again, len(store.Pending()))\n\t}\n}\n\nfunc TestRelayKeepsFailedEventsForRetry(t *testing.T) {\n\tstore := outbox.NewStore()\n\tsvc := outbox.NewOrderService(store)\n\tsvc.PlaceOrder(\"o-1\", \"acme\", 100)\n\tsvc.PlaceOrder(\"o-2\", \"globex\", 200)\n\tsvc.PlaceOrder(\"o-3\", \"initech\", 300)\n\tbroker := &fakeBroker{failFor: \"o-2\"}\n\trelay := outbox.NewRelay(store, broker)\n\tsent, err := relay.Flush()\n\tif err == nil || sent != 1 || len(store.Pending()) != 2 {\n\t\tt.Fatalf(\"sent=%d err=%v pending=%d, want 1 sent, an error, 2 still pending\", sent, err, len(store.Pending()))\n\t}\n\tbroker.failFor = \"\"\n\tif sent, err := relay.Flush(); err != nil || sent != 2 {\n\t\tt.Fatalf(\"retry sent=%d err=%v, want 2\", sent, err)\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.distributed.cross_service_consistency",
+    "backend.data.transactions_and_isolation_levels"
+  ]
+}

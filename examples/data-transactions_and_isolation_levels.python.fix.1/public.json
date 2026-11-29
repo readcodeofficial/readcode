@@ -1,0 +1,29 @@
+{
+  "id": "9f0dca1d-29b7-4994-bc84-e2e53883173f",
+  "title": "Wallet transfers on SQLite: a failed payment that is not fully undone",
+  "name": "Wallet transfer ledger",
+  "createdAt": "2026-11-29T02:37:43.206Z",
+  "durationMinutes": 20,
+  "language": "Python",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Finance found accounts whose balance dropped without any matching transfer. Support traced it to customers who paid a mistyped account number: the app said the payment failed and nothing looked wrong, but after the customer's next top-up (or any later write) their original money was gone for good. Overdraft rejections behave correctly. Fix wallet/ledger.py so the tests pass.",
+      "editable": [
+        "wallet/ledger.py"
+      ],
+      "tests": [
+        {
+          "path": "test_transfers.py",
+          "content": "import os\nimport tempfile\nimport unittest\n\nfrom wallet.db import connect, open_account\nfrom wallet.service import WalletService\n\n\nclass TransferTest(unittest.TestCase):\n    def setUp(self):\n        self.tmp = tempfile.TemporaryDirectory()\n        self.path = os.path.join(self.tmp.name, \"wallet.db\")\n        self.conn = connect(self.path)\n        self.alice = open_account(self.conn, \"alice\", 10_000)\n        self.bob = open_account(self.conn, \"bob\", 2_000)\n        self.svc = WalletService(self.conn)\n\n    def tearDown(self):\n        self.conn.close()\n        self.tmp.cleanup()\n\n    def committed_balances(self):\n        other = connect(self.path)\n        try:\n            return WalletService(other).summary([self.alice, self.bob])\n        finally:\n            other.close()\n\n    def test_successful_transfer_is_visible_to_other_connections(self):\n        self.assertEqual(self.svc.pay(self.alice, self.bob, 2_500), \"ok\")\n        self.assertEqual(self.committed_balances(), {self.alice: 7_500, self.bob: 4_500})\n\n    def test_overdraft_is_rejected_and_changes_nothing(self):\n        self.assertTrue(self.svc.pay(self.bob, self.alice, 5_000).startswith(\"failed\"))\n        self.assertEqual(self.committed_balances(), {self.alice: 10_000, self.bob: 2_000})\n\n    def test_transfer_to_unknown_account_does_not_take_the_money(self):\n        msg = self.svc.pay(self.alice, 999, 1_000)\n        print(\"result:\", msg, \"| alice sees\", self.svc.summary([self.alice]))\n        self.assertTrue(msg.startswith(\"failed\"))\n        self.assertEqual(self.svc.summary([self.alice]), {self.alice: 10_000})\n\n    def test_failed_transfer_is_not_committed_by_the_next_operation(self):\n        self.svc.pay(self.alice, 999, 1_000)\n        self.svc.top_up(self.bob, 500)\n        self.assertEqual(\n            self.committed_balances(), {self.alice: 10_000, self.bob: 2_500}\n        )\n\n    def test_transfer_from_unknown_account_changes_nothing(self):\n        self.assertTrue(self.svc.pay(888, self.bob, 100).startswith(\"failed\"))\n        self.svc.top_up(self.alice, 1)\n        self.assertEqual(self.committed_balances(), {self.alice: 10_001, self.bob: 2_000})\n\n    def test_non_positive_amount_is_refused(self):\n        self.assertEqual(self.svc.pay(self.alice, self.bob, 0), \"amount must be positive\")\n        self.assertEqual(self.committed_balances(), {self.alice: 10_000, self.bob: 2_000})\n\n    def test_transfers_are_recorded_only_when_they_succeed(self):\n        self.svc.pay(self.alice, self.bob, 100)\n        self.svc.pay(self.alice, 999, 100)\n        self.svc.top_up(self.bob, 1)\n        other = connect(self.path)\n        try:\n            n = other.execute(\"SELECT COUNT(*) FROM transfers\").fetchone()[0]\n        finally:\n            other.close()\n        self.assertEqual(n, 1)\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.data.transactions_and_isolation_levels",
+    "backend.data.orm_pitfalls",
+    "backend.data.money_and_ledgers"
+  ]
+}

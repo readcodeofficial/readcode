@@ -1,0 +1,29 @@
+{
+  "id": "203f4a3a-9276-411c-90f5-fb8f30e31e73",
+  "title": "Concert box office on a small connection pool: the service dies after a few conflicts",
+  "name": "Box office pool",
+  "createdAt": "2026-11-29T02:37:29.672Z",
+  "durationMinutes": 18,
+  "language": "Python",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "During a popular on-sale the box office started answering \"box office busy, try again\" to everyone, even to people booking free seats, and it stayed that way until the process was restarted. Database load was near zero. It began right after the first wave of customers fought over the same seats. Fix booking/pool.py so the tests pass.",
+      "editable": [
+        "booking/pool.py"
+      ],
+      "tests": [
+        {
+          "path": "test_box_office.py",
+          "content": "import os\r\nimport tempfile\r\nimport unittest\r\n\r\nfrom booking.db import init_schema, make_factory\r\nfrom booking.pool import ConnectionPool, PoolTimeout\r\nfrom booking.service import BoxOffice\r\n\r\n\r\nclass BoxOfficeTest(unittest.TestCase):\r\n    def setUp(self):\r\n        self.tmp = tempfile.TemporaryDirectory()\r\n        path = os.path.join(self.tmp.name, \"tickets.db\")\r\n        init_schema(path)\r\n        self.opened = []\r\n        base = make_factory(path)\r\n\r\n        def factory():\r\n            conn = base()\r\n            self.opened.append(conn)\r\n            return conn\r\n\r\n        self.pool = ConnectionPool(factory, size=2)\r\n        self.office = BoxOffice(self.pool)\r\n\r\n    def tearDown(self):\r\n        for conn in self.opened:\r\n            conn.close()\r\n        self.tmp.cleanup()\r\n\r\n    def test_booking_a_free_seat(self):\r\n        self.assertEqual(self.office.book(\"A1\", \"ana\"), \"ana booked A1\")\r\n        self.assertEqual(self.office.who_has(\"A1\"), \"ana\")\r\n\r\n    def test_second_booking_of_same_seat_is_refused(self):\r\n        self.office.book(\"A1\", \"ana\")\r\n        self.assertIn(\"already held by ana\", self.office.book(\"A1\", \"bob\"))\r\n        self.assertEqual(self.office.who_has(\"A1\"), \"ana\")\r\n\r\n    def test_connection_is_back_in_the_pool_after_a_refused_booking(self):\r\n        self.office.book(\"A1\", \"ana\")\r\n        self.office.book(\"A1\", \"bob\")\r\n        self.assertEqual(self.pool.idle_count(), 2)\r\n\r\n    def test_repeated_refusals_do_not_exhaust_the_pool(self):\r\n        self.office.book(\"A1\", \"ana\")\r\n        replies = [self.office.book(\"A1\", f\"fan{i}\") for i in range(5)]\r\n        print(\"replies:\", replies[-1])\r\n        self.assertTrue(all(\"already held\" in r for r in replies), replies)\r\n        self.assertEqual(self.office.book(\"B2\", \"cy\"), \"cy booked B2\")\r\n\r\n    def test_refused_attempt_leaves_nothing_uncommitted_on_the_connection(self):\r\n        self.office.book(\"A1\", \"ana\")\r\n        self.office.book(\"A1\", \"bob\")\r\n        with self.pool.connection() as conn:\r\n            self.assertFalse(conn.in_transaction)\r\n        self.assertEqual(self.office.attempts(), 1)\r\n\r\n    def test_pool_times_out_instead_of_hanging_when_empty(self):\r\n        with self.pool.connection():\r\n            with self.pool.connection():\r\n                with self.assertRaises(PoolTimeout):\r\n                    with self.pool.connection():\r\n                        pass\r\n        self.assertEqual(self.pool.idle_count(), 2)\r\n\r\n    def test_exception_inside_with_block_still_releases(self):\r\n        with self.assertRaises(ValueError):\r\n            with self.pool.connection():\r\n                raise ValueError(\"boom\")\r\n        self.assertEqual(self.pool.idle_count(), 2)\r\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.data.connection_pooling",
+    "backend.data.transactions_and_isolation_levels",
+    "backend.resilience.timeouts"
+  ]
+}

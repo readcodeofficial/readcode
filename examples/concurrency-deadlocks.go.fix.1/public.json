@@ -1,0 +1,29 @@
+{
+  "id": "ddb23d89-158e-4046-8bff-b09ee84bdd1d",
+  "title": "Bank transfers between accounts that each have their own lock",
+  "name": "Account transfer locks",
+  "createdAt": "2026-11-29T02:36:17.115Z",
+  "durationMinutes": 20,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "During the evening payroll run the transfer worker pool froze: a few workers never returned, every other transfer touching those accounts hung behind them, and the service had to be restarted. It only happens when two customers pay each other at about the same time. Fix Bank so the tests pass.",
+      "editable": [
+        "ledger/bank.go"
+      ],
+      "tests": [
+        {
+          "path": "ledger_test.go",
+          "content": "package tests\n\nimport (\n\t\"errors\"\n\t\"sync\"\n\t\"testing\"\n\t\"time\"\n\n\t\"exercise/src/ledger\"\n)\n\n// barrier is a journal that makes concurrent transfers overlap: Begin waits\n// until `peers` transfers have each locked their first account (or 50ms pass).\ntype barrier struct {\n\tmu      sync.Mutex\n\tpeers   int\n\tarrived int\n\topen    chan struct{}\n}\n\nfunc newBarrier(peers int) *barrier { return &barrier{peers: peers, open: make(chan struct{})} }\n\nfunc (b *barrier) Begin(from, to string, cents int64) {\n\tb.mu.Lock()\n\tb.arrived++\n\tif b.arrived == b.peers {\n\t\tclose(b.open)\n\t}\n\tb.mu.Unlock()\n\tselect {\n\tcase <-b.open:\n\tcase <-time.After(50 * time.Millisecond):\n\t}\n}\n\n// runAll runs the jobs concurrently and fails the test, instead of hanging,\n// if they have not all finished within the timeout.\nfunc runAll(t *testing.T, timeout time.Duration, jobs ...func() error) []error {\n\tt.Helper()\n\terrs := make([]error, len(jobs))\n\tvar wg sync.WaitGroup\n\tfor i, job := range jobs {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\terrs[i] = job()\n\t\t}()\n\t}\n\tdone := make(chan struct{})\n\tgo func() { wg.Wait(); close(done) }()\n\tselect {\n\tcase <-done:\n\tcase <-time.After(timeout):\n\t\tt.Fatalf(\"transfers still blocked after %v: the bank is deadlocked\", timeout)\n\t}\n\treturn errs\n}\n\nfunc balances() map[string]int64 {\n\treturn map[string]int64{\"alice\": 10000, \"bob\": 5000, \"carol\": 2500}\n}\n\nfunc TestTransferMovesMoney(t *testing.T) {\n\tb := ledger.NewBank(balances(), ledger.NopJournal{})\n\tif err := b.Transfer(\"alice\", \"bob\", 2500); err != nil {\n\t\tt.Fatal(err)\n\t}\n\ta, _ := b.Balance(\"alice\")\n\tbo, _ := b.Balance(\"bob\")\n\tif a != 7500 || bo != 7500 {\n\t\tt.Fatalf(\"alice=%d bob=%d, want 7500 and 7500\", a, bo)\n\t}\n}\n\nfunc TestInsufficientFundsLeavesBalances(t *testing.T) {\n\tb := ledger.NewBank(balances(), ledger.NopJournal{})\n\tif err := b.Transfer(\"carol\", \"alice\", 9000); !errors.Is(err, ledger.ErrInsufficient) {\n\t\tt.Fatalf(\"got %v, want ErrInsufficient\", err)\n\t}\n\tc, _ := b.Balance(\"carol\")\n\tif c != 2500 {\n\t\tt.Fatalf(\"carol=%d after a rejected transfer, want 2500\", c)\n\t}\n}\n\nfunc TestValidation(t *testing.T) {\n\tb := ledger.NewBank(balances(), ledger.NopJournal{})\n\tif err := b.Transfer(\"alice\", \"bob\", 0); !errors.Is(err, ledger.ErrBadAmount) {\n\t\tt.Fatalf(\"zero amount: got %v\", err)\n\t}\n\tif err := b.Transfer(\"alice\", \"alice\", 5); !errors.Is(err, ledger.ErrSameAccount) {\n\t\tt.Fatalf(\"same account: got %v\", err)\n\t}\n\tif err := b.Transfer(\"alice\", \"dave\", 5); !errors.Is(err, ledger.ErrUnknownAccount) {\n\t\tt.Fatalf(\"unknown account: got %v\", err)\n\t}\n}\n\nfunc TestOppositeTransfersDoNotDeadlock(t *testing.T) {\n\tb := ledger.NewBank(balances(), newBarrier(2))\n\terrs := runAll(t, 2*time.Second,\n\t\tfunc() error { return b.Transfer(\"alice\", \"bob\", 1000) },\n\t\tfunc() error { return b.Transfer(\"bob\", \"alice\", 400) },\n\t)\n\tfor _, err := range errs {\n\t\tif err != nil {\n\t\t\tt.Fatal(err)\n\t\t}\n\t}\n\ta, _ := b.Balance(\"alice\")\n\tbo, _ := b.Balance(\"bob\")\n\tif a != 9400 || bo != 5600 {\n\t\tt.Fatalf(\"alice=%d bob=%d, want 9400 and 5600\", a, bo)\n\t}\n}\n\nfunc TestThreeWayCycleDoesNotDeadlock(t *testing.T) {\n\tb := ledger.NewBank(balances(), newBarrier(3))\n\terrs := runAll(t, 2*time.Second,\n\t\tfunc() error { return b.Transfer(\"alice\", \"bob\", 100) },\n\t\tfunc() error { return b.Transfer(\"bob\", \"carol\", 100) },\n\t\tfunc() error { return b.Transfer(\"carol\", \"alice\", 100) },\n\t)\n\tfor _, err := range errs {\n\t\tif err != nil {\n\t\t\tt.Fatal(err)\n\t\t}\n\t}\n\tif got := ledger.Total(b); got != 17500 {\n\t\tt.Fatalf(\"total=%d, want 17500\", got)\n\t}\n}\n\nfunc TestManyTransfersConserveMoney(t *testing.T) {\n\tb := ledger.NewBank(balances(), ledger.NopJournal{})\n\tids := b.IDs()\n\tvar jobs []func() error\n\tfor i := 0; i < 300; i++ {\n\t\tfrom, to := ids[i%3], ids[(i+1+i/3%2)%3]\n\t\tjobs = append(jobs, func() error {\n\t\t\terr := b.Transfer(from, to, 10)\n\t\t\tif errors.Is(err, ledger.ErrInsufficient) {\n\t\t\t\treturn nil\n\t\t\t}\n\t\t\treturn err\n\t\t})\n\t}\n\tfor _, err := range runAll(t, 5*time.Second, jobs...) {\n\t\tif err != nil {\n\t\t\tt.Fatal(err)\n\t\t}\n\t}\n\tif got := ledger.Total(b); got != 17500 {\n\t\tt.Fatalf(\"total=%d after 300 transfers, want 17500\", got)\n\t}\n}\n\nfunc TestStatement(t *testing.T) {\n\tb := ledger.NewBank(balances(), ledger.NopJournal{})\n\t_ = b.Transfer(\"alice\", \"carol\", 1234)\n\tout := ledger.Statement(b)\n\tt.Log(\"\\n\" + out)\n\tif want := \"alice: 87.66\\nbob: 50.00\\ncarol: 37.34\\n\"; out != want {\n\t\tt.Fatalf(\"statement:\\n%s\\nwant:\\n%s\", out, want)\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.concurrency.deadlocks",
+    "backend.concurrency.locking_and_lock_ordering",
+    "backend.concurrency.race_conditions"
+  ]
+}

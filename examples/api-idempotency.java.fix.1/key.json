@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "payouts/PayoutService.java",
+          "content": "package payouts;\n\npublic final class PayoutService {\n    private final BankRail rail;\n    private final IdempotencyStore store;\n\n    public PayoutService(BankRail rail, IdempotencyStore store) {\n        this.rail = rail;\n        this.store = store;\n    }\n\n    /**\n     * POST /payouts. 201 on success, 400 for a bad request, 422 when the\n     * Idempotency-Key was already used for a different request.\n     */\n    public PayoutResponse submit(String idempotencyKey, PayoutRequest request) {\n        if (idempotencyKey == null || idempotencyKey.isBlank()) {\n            return new PayoutResponse(400, null, false);\n        }\n        if (request.amountCents() <= 0 || request.currency() == null || request.currency().length() != 3) {\n            return new PayoutResponse(400, null, false);\n        }\n        String fingerprint = fingerprint(request);\n        IdempotencyStore.Entry prior = store.find(idempotencyKey);\n        if (prior != null) {\n            if (prior.fingerprint().equals(fingerprint)) {\n                return prior.response().asReplay();\n            }\n            return new PayoutResponse(422, null, false);\n        }\n        String payoutId = rail.send(request);\n        PayoutResponse response = new PayoutResponse(201, payoutId, false);\n        store.save(idempotencyKey, fingerprint, response);\n        return response;\n    }\n\n    private static String fingerprint(PayoutRequest request) {\n        return String.join(\"|\", request.accountId(), String.valueOf(request.amountCents()), request.currency());\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "The service compares the stored fingerprint with the new one using ==, which tests reference identity for Strings. The fingerprint is rebuilt with String.join on every request, so even identical payloads produce distinct String objects and the comparison is always false. Every retry is therefore treated as a key reused with a different body and answered with 422 instead of replaying the saved response. Comparing with equals() checks the contents, so identical retries replay and genuinely different bodies still conflict."
+  ]
+}

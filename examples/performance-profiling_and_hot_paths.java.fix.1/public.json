@@ -1,0 +1,28 @@
+{
+  "id": "7e33ad36-b6ef-47e1-a8f6-cdd3c3630935",
+  "title": "Invoice batch pricing that spends its time reloading tax tables",
+  "name": "Batch invoice tax",
+  "createdAt": "2026-11-29T02:42:33.556Z",
+  "durationMinutes": 19,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "The nightly invoicing run went from minutes to hours after we onboarded a customer with ~40k line items per batch. Profiling shows almost all the time inside the tax-rate service (one remote table load per line item), while the totals are correct. Only a handful of regions are involved per batch. Fix BatchInvoicer.java so the tests pass.",
+      "editable": [
+        "invoicing/BatchInvoicer.java"
+      ],
+      "tests": [
+        {
+          "path": "invoicing/BatchInvoicerTest.java",
+          "content": "package invoicing;\n\nimport static readcode.Assert.*;\n\nimport java.util.ArrayList;\nimport java.util.List;\nimport java.util.Map;\n\npublic class BatchInvoicerTest {\n\n    private InMemoryTaxRateSource source;\n    private BatchInvoicer invoicer;\n\n    public void setUp() {\n        source = new InMemoryTaxRateSource()\n                .with(\"DE\", Map.of(\"book\", 700, \"tool\", 1900))\n                .with(\"FR\", Map.of(\"book\", 550, \"tool\", 2000));\n        invoicer = new BatchInvoicer(source);\n    }\n\n    private static List<LineItem> lines(int count, String... regions) {\n        List<LineItem> out = new ArrayList<>();\n        for (int i = 0; i < count; i++) {\n            out.add(new LineItem(\"sku-\" + i, i % 2 == 0 ? \"book\" : \"tool\", regions[i % regions.length], 1_000));\n        }\n        return out;\n    }\n\n    public void testSingleLineTotals() {\n        InvoiceTotal total = invoicer.priceBatch(List.of(new LineItem(\"a\", \"tool\", \"DE\", 10_000)));\n        assertEquals(10_000, total.netCents());\n        assertEquals(1_900, total.taxCents());\n        assertEquals(11_900, total.grossCents());\n    }\n\n    public void testTaxIsRoundedPerLine() {\n        InvoiceTotal total = invoicer.priceBatch(List.of(\n                new LineItem(\"a\", \"book\", \"DE\", 105),\n                new LineItem(\"b\", \"book\", \"DE\", 105)));\n        assertEquals(14, total.taxCents(), \"7% of 105 rounds to 7 per line\");\n    }\n\n    public void testMixedRegionTotals() {\n        InvoiceTotal total = invoicer.priceBatch(lines(4, \"DE\", \"FR\"));\n        assertEquals(4_000, total.netCents());\n        assertEquals(540, total.taxCents(), \"two DE books at 7% plus two FR tools at 20%\");\n    }\n\n    public void testRegionTableIsLoadedOncePerBatch() {\n        invoicer.priceBatch(lines(25, \"DE\"));\n        System.out.println(\"table loads for 25 lines in one region: \" + source.totalLoads());\n        assertEquals(1, source.loads(\"DE\"), \"one load of the DE table is enough for the whole batch\");\n    }\n\n    public void testLoadsScaleWithRegionsNotLines() {\n        invoicer.priceBatch(lines(30, \"DE\", \"FR\"));\n        assertEquals(2, source.totalLoads(), \"30 lines over 2 regions should load 2 tables\");\n    }\n\n    public void testEachBatchSeesFreshRates() {\n        invoicer.priceBatch(lines(3, \"DE\"));\n        invoicer.priceBatch(lines(3, \"DE\"));\n        assertEquals(2, source.loads(\"DE\"), \"rates must be reloaded for a new batch\");\n    }\n\n    public void testEmptyBatchLoadsNothing() {\n        InvoiceTotal total = invoicer.priceBatch(List.of());\n        assertEquals(0, total.grossCents());\n        assertEquals(0, source.totalLoads());\n    }\n\n    public void testUnknownCategoryIsRejected() {\n        assertThrows(IllegalArgumentException.class,\n                () -> invoicer.priceBatch(List.of(new LineItem(\"a\", \"food\", \"DE\", 100))));\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.performance.profiling_and_hot_paths",
+    "backend.data.n_plus_one_queries"
+  ]
+}

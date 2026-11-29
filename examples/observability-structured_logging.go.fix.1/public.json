@@ -1,0 +1,28 @@
+{
+  "id": "0933768e-6430-4e85-9b86-917197df09a3",
+  "title": "Hotel reservations: log lines that lost their context",
+  "name": "Reservation log context",
+  "createdAt": "2026-11-29T02:42:15.600Z",
+  "durationMinutes": 19,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "We search our JSON logs by guest_id and room_type to follow a booking, and that works for cancellations. For new reservations, the 'reservation requested', 'no availability' and 'reserved' lines show up without guest_id or room_type, so support cannot tell whose request failed. Fix reservations/service.go so the tests pass.",
+      "editable": [
+        "reservations/service.go"
+      ],
+      "tests": [
+        {
+          "path": "reservations_test.go",
+          "content": "package tests\n\nimport (\n\t\"bytes\"\n\t\"context\"\n\t\"encoding/json\"\n\t\"errors\"\n\t\"fmt\"\n\t\"log/slog\"\n\t\"strings\"\n\t\"testing\"\n\n\t\"exercise/src/reservations\"\n)\n\nfunc setup(free map[string]int) (*reservations.Service, *bytes.Buffer, *reservations.Inventory) {\n\tvar buf bytes.Buffer\n\tinv := reservations.NewInventory(free)\n\treturn reservations.NewService(reservations.NewLogger(&buf, slog.LevelInfo), inv), &buf, inv\n}\n\nfunc lines(t *testing.T, buf *bytes.Buffer) []map[string]any {\n\tt.Helper()\n\tvar out []map[string]any\n\tfor _, l := range strings.Split(strings.TrimSpace(buf.String()), \"\\n\") {\n\t\tif l == \"\" {\n\t\t\tcontinue\n\t\t}\n\t\tvar m map[string]any\n\t\tif err := json.Unmarshal([]byte(l), &m); err != nil {\n\t\t\tt.Fatalf(\"log line is not JSON: %q\", l)\n\t\t}\n\t\tout = append(out, m)\n\t}\n\treturn out\n}\n\nfunc find(ls []map[string]any, msg string) map[string]any {\n\tfor _, l := range ls {\n\t\tif l[\"msg\"] == msg {\n\t\t\treturn l\n\t\t}\n\t}\n\treturn nil\n}\n\nfunc TestReserveReturnsReservationAndTakesARoom(t *testing.T) {\n\ts, _, inv := setup(map[string]int{\"double\": 2})\n\tr, err := s.Reserve(context.Background(), reservations.Request{GuestID: \"g1\", RoomType: \"double\", Nights: 3})\n\tif err != nil || r.ID == \"\" || inv.Free(\"double\") != 1 {\n\t\tt.Fatalf(\"r=%+v err=%v free=%d\", r, err, inv.Free(\"double\"))\n\t}\n}\n\nfunc TestReservedLineHasTheReservationID(t *testing.T) {\n\ts, buf, _ := setup(map[string]int{\"double\": 1})\n\tr, _ := s.Reserve(context.Background(), reservations.Request{GuestID: \"g1\", RoomType: \"double\", Nights: 2})\n\tl := find(lines(t, buf), \"reserved\")\n\tif l == nil || l[\"reservation_id\"] != r.ID {\n\t\tt.Fatalf(\"reserved line = %v\", l)\n\t}\n}\n\nfunc TestEveryReserveLineCarriesGuestAndRoomType(t *testing.T) {\n\ts, buf, _ := setup(map[string]int{\"suite\": 1})\n\t_, _ = s.Reserve(context.Background(), reservations.Request{GuestID: \"g-77\", RoomType: \"suite\", Nights: 2})\n\tls := lines(t, buf)\n\tfor _, l := range ls {\n\t\tfmt.Println(l)\n\t}\n\tif len(ls) != 2 {\n\t\tt.Fatalf(\"want 2 log lines, got %d\", len(ls))\n\t}\n\tfor _, l := range ls {\n\t\tif l[\"guest_id\"] != \"g-77\" || l[\"room_type\"] != \"suite\" {\n\t\t\tt.Errorf(\"line %q lacks guest_id/room_type: %v\", l[\"msg\"], l)\n\t\t}\n\t}\n}\n\nfunc TestSoldOutIsLoggedAsErrorWithContext(t *testing.T) {\n\ts, buf, _ := setup(map[string]int{\"suite\": 0})\n\t_, err := s.Reserve(context.Background(), reservations.Request{GuestID: \"g-9\", RoomType: \"suite\", Nights: 1})\n\tif !errors.Is(err, reservations.ErrSoldOut) {\n\t\tt.Fatalf(\"want ErrSoldOut, got %v\", err)\n\t}\n\tl := find(lines(t, buf), \"no availability\")\n\tif l == nil || l[\"level\"] != \"ERROR\" || l[\"guest_id\"] != \"g-9\" || l[\"room_type\"] != \"suite\" {\n\t\tt.Fatalf(\"error line = %v\", l)\n\t}\n\tif e, _ := l[\"err\"].(string); !strings.Contains(e, \"sold out\") {\n\t\tt.Fatalf(\"error line should carry the error text: %v\", l)\n\t}\n}\n\nfunc TestConcurrentGuestsDoNotShareContext(t *testing.T) {\n\ts, buf, _ := setup(map[string]int{\"single\": 5})\n\tfor _, g := range []string{\"alice\", \"bob\"} {\n\t\t_, _ = s.Reserve(context.Background(), reservations.Request{GuestID: g, RoomType: \"single\", Nights: 1})\n\t}\n\tseen := map[string]int{}\n\tfor _, l := range lines(t, buf) {\n\t\tg, _ := l[\"guest_id\"].(string)\n\t\tseen[g]++\n\t}\n\tif seen[\"alice\"] != 2 || seen[\"bob\"] != 2 {\n\t\tt.Fatalf(\"each guest should have exactly 2 attributed lines, got %v\", seen)\n\t}\n}\n\nfunc TestCancelLinesCarryAllContext(t *testing.T) {\n\ts, buf, inv := setup(map[string]int{\"double\": 1})\n\tr, _ := s.Reserve(context.Background(), reservations.Request{GuestID: \"g1\", RoomType: \"double\", Nights: 2})\n\tbuf.Reset()\n\tif err := s.Cancel(context.Background(), r); err != nil || inv.Free(\"double\") != 1 {\n\t\tt.Fatalf(\"cancel: %v free=%d\", err, inv.Free(\"double\"))\n\t}\n\tl := find(lines(t, buf), \"cancelled\")\n\tif l == nil || l[\"guest_id\"] != \"g1\" || l[\"reservation_id\"] != r.ID || l[\"room_type\"] != \"double\" {\n\t\tt.Fatalf(\"cancelled line = %v\", l)\n\t}\n}\n\nfunc TestCancelOfUnknownReservationIsAnError(t *testing.T) {\n\ts, buf, _ := setup(map[string]int{})\n\terr := s.Cancel(context.Background(), reservations.Reservation{ID: \"R-9999\", GuestID: \"g1\", RoomType: \"double\"})\n\tif !errors.Is(err, reservations.ErrNoSuchBooking) {\n\t\tt.Fatalf(\"got %v\", err)\n\t}\n\tif l := find(lines(t, buf), \"cancel failed\"); l == nil || l[\"level\"] != \"ERROR\" {\n\t\tt.Fatalf(\"cancel failure not logged at ERROR: %v\", l)\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.observability.structured_logging",
+    "backend.observability.tracing"
+  ]
+}

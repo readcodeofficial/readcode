@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "intake/service.go",
+          "content": "package intake\n\nimport (\n\t\"context\"\n\t\"net\"\n\t\"net/http\"\n\t\"time\"\n)\n\n// Service runs the HTTP server until its context is cancelled, then stops\n// accepting connections, lets in-flight requests finish (up to grace) and\n// flushes the batcher.\ntype Service struct {\n\tsrv     *http.Server\n\tbatcher *Batcher\n\tgrace   time.Duration\n}\n\nfunc NewService(h http.Handler, b *Batcher, grace time.Duration) *Service {\n\treturn &Service{srv: &http.Server{Handler: h}, batcher: b, grace: grace}\n}\n\n// Run blocks until the service has shut down completely.\nfunc (s *Service) Run(ctx context.Context, ln net.Listener) error {\n\tserveErr := make(chan error, 1)\n\tgo func() { serveErr <- s.srv.Serve(ln) }()\n\n\tselect {\n\tcase err := <-serveErr:\n\t\ts.batcher.Close()\n\t\treturn err\n\tcase <-ctx.Done():\n\t}\n\n\tshutdownCtx, cancel := context.WithTimeout(context.Background(), s.grace)\n\tdefer cancel()\n\terr := s.srv.Shutdown(shutdownCtx)\n\tif err != nil {\n\t\ts.srv.Close()\n\t}\n\t<-serveErr\n\tif cerr := s.batcher.Close(); err == nil {\n\t\terr = cerr\n\t}\n\treturn err\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "Shutdown runs in a goroutine and Run then waits on the channel that Serve reports to. But Serve returns http.ErrServerClosed as soon as Shutdown starts, long before the in-flight requests have drained, so Run proceeds straight to closing the batcher while handlers are still running; their later Add fails with ErrClosed and the order is lost. The fix calls Shutdown synchronously: it only returns once the active requests have finished (or the grace context expires), and its error is what Run reports. If the grace period runs out, the remaining connections are forced closed, and only then is the batcher flushed."
+  ]
+}

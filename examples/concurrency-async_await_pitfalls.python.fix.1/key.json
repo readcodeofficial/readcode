@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "pricing/client.py",
+          "content": "import asyncio\n\nfrom .errors import TransportError, VendorError, VendorTimeout\nfrom .models import Quote, Transport\n\n\nclass VendorClient:\n    \"\"\"Fetches one quote from one vendor, with a per-attempt timeout and retries.\"\"\"\n\n    def __init__(\n        self,\n        transport: Transport,\n        attempt_timeout: float = 0.5,\n        retries: int = 2,\n        backoff: float = 0.001,\n    ):\n        self._transport = transport\n        self._attempt_timeout = attempt_timeout\n        self._retries = retries\n        self._backoff = backoff\n        self.attempts: dict[str, int] = {}\n\n    async def fetch_quote(self, vendor: str, sku: str) -> Quote:\n        for attempt in range(self._retries + 1):\n            self.attempts[vendor] = self.attempts.get(vendor, 0) + 1\n            try:\n                async with asyncio.timeout(self._attempt_timeout):\n                    quote = await self._transport.quote(vendor, sku)\n            except asyncio.TimeoutError:\n                if attempt < self._retries:\n                    await asyncio.sleep(self._backoff * (2**attempt))\n                continue\n            except TransportError as exc:\n                raise VendorError(vendor, str(exc)) from exc\n            return self._validate(vendor, sku, quote)\n        raise VendorTimeout(vendor, self._retries + 1)\n\n    @staticmethod\n    def _validate(vendor: str, sku: str, quote: Quote) -> Quote:\n        if quote.sku != sku:\n            raise VendorError(vendor, f\"answered for {quote.sku}, asked for {sku}\")\n        if quote.price_cents <= 0:\n            raise VendorError(vendor, \"non-positive price\")\n        return quote\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "fetch_quote catches asyncio.CancelledError together with the per-attempt timeout and treats it as just another failed attempt, so it backs off and retries. Cancellation is delivered once, as an exception raised inside the await; whoever swallows it makes the cancellation disappear. When the service deadline (asyncio.timeout) or a caller cancels the quote, gather() cancels the vendor calls, but this client absorbs the cancellation and keeps retrying the hung vendor until its retries run out, so the request overruns its deadline, the vendor sees extra calls and the limiter slots stay occupied. The fix catches only the timeout (the per-attempt asyncio.timeout converts its own expiry into TimeoutError) and lets CancelledError propagate."
+  ]
+}

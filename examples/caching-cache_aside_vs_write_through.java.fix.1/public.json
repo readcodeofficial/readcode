@@ -1,0 +1,29 @@
+{
+  "id": "b4478686-e128-4ba7-8a67-56825c23a315",
+  "title": "Loyalty points service: a write-through cache that can disagree with the database",
+  "name": "Loyalty points cache",
+  "createdAt": "2026-11-29T02:35:17.499Z",
+  "durationMinutes": 20,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Support reports customers who see points in the app that are missing from their statement and cannot be redeemed after a restart. It correlates with the accounts database having brief outages while points were being awarded; redeeming points during an outage does not cause the problem. Fix LoyaltyService.java so the tests pass.",
+      "editable": [
+        "loyalty/LoyaltyService.java"
+      ],
+      "tests": [
+        {
+          "path": "loyalty/LoyaltyServiceTest.java",
+          "content": "package loyalty;\n\nimport static readcode.Assert.*;\n\nimport java.util.NoSuchElementException;\n\npublic class LoyaltyServiceTest {\n    private AccountStore store;\n    private LoyaltyService service;\n\n    public void setUp() {\n        store = new AccountStore();\n        store.seed(new LoyaltyAccount(\"ana\", 900, \"BASIC\"));\n        service = new LoyaltyService(store);\n    }\n\n    public void testReadLoadsOnceThenServesFromCache() {\n        service.get(\"ana\");\n        service.get(\"ana\");\n        assertEquals(1L, store.loads());\n    }\n\n    public void testUnknownAccountIsReported() {\n        assertThrows(NoSuchElementException.class, () -> service.get(\"nobody\"));\n    }\n\n    public void testEarnUpdatesStoreAndReads() {\n        LoyaltyAccount updated = service.earn(\"ana\", 50);\n        assertEquals(950L, updated.points());\n        assertEquals(950L, service.get(\"ana\").points());\n        assertEquals(950L, store.peek(\"ana\").points());\n    }\n\n    public void testEarnCanUpgradeTier() {\n        LoyaltyAccount updated = service.earn(\"ana\", 200);\n        assertEquals(\"SILVER\", updated.tier());\n        assertEquals(\"SILVER\", store.peek(\"ana\").tier());\n    }\n\n    public void testRedeemRejectsMoreThanBalance() {\n        assertThrows(IllegalArgumentException.class, () -> service.redeem(\"ana\", 901));\n        assertEquals(900L, service.get(\"ana\").points());\n    }\n\n    public void testFailedEarnLeavesBalanceUnchanged() {\n        service.get(\"ana\");\n        store.setAvailable(false);\n        assertThrows(StoreUnavailableException.class, () -> service.earn(\"ana\", 500));\n        store.setAvailable(true);\n        int cached = service.get(\"ana\").points();\n        int stored = store.peek(\"ana\").points();\n        System.out.println(\"after failed earn: cache shows \" + cached + \", database has \" + stored);\n        assertEquals(900L, stored);\n        assertEquals(900L, cached, \"the cache must not show points the database never saved\");\n    }\n\n    public void testRetryAfterFailedEarnAppliesPointsOnce() {\n        service.get(\"ana\");\n        store.setAvailable(false);\n        assertThrows(StoreUnavailableException.class, () -> service.earn(\"ana\", 500));\n        store.setAvailable(true);\n        service.earn(\"ana\", 500);\n        assertEquals(1_400L, store.peek(\"ana\").points());\n        assertEquals(1_400L, service.get(\"ana\").points(), \"the retried award must not stack on the failed one\");\n    }\n\n    public void testFailedRedeemLeavesBalanceUnchanged() {\n        service.get(\"ana\");\n        store.setAvailable(false);\n        assertThrows(StoreUnavailableException.class, () -> service.redeem(\"ana\", 400));\n        store.setAvailable(true);\n        assertEquals(900L, service.get(\"ana\").points());\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.caching.cache_aside_vs_write_through",
+    "backend.caching.cache_invalidation",
+    "backend.caching.ttls_and_expiry"
+  ]
+}

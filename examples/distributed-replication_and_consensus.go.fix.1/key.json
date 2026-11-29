@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "raft/commit.go",
+          "content": "package raft\r\n\r\n// quorum is the number of nodes, the local one included, that must agree\r\n// before a decision (an election or a commit) is final.\r\nfunc (n *Node) quorum() int {\r\n\treturn (len(n.peers)+1)/2 + 1\r\n}\r\n\r\nfunc (n *Node) advanceCommit() bool {\r\n\tmoved := false\r\n\tfor idx := n.log.LastIndex(); idx > n.commitIndex; idx-- {\r\n\t\tif n.log.TermAt(idx) != n.term {\r\n\t\t\tbreak\r\n\t\t}\r\n\t\tcount := 1\r\n\t\tfor _, p := range n.peers {\r\n\t\t\tif n.matchIndex[p] >= idx {\r\n\t\t\t\tcount++\r\n\t\t\t}\r\n\t\t}\r\n\t\tif count >= n.quorum() {\r\n\t\t\tn.commitIndex = idx\r\n\t\t\tmoved = true\r\n\t\t\tbreak\r\n\t\t}\r\n\t}\r\n\tn.applyCommitted()\r\n\treturn moved\r\n}\r\n\r\nfunc (n *Node) applyCommitted() {\r\n\tfor n.lastApplied < n.commitIndex {\r\n\t\tn.lastApplied++\r\n\t\te := n.log.At(n.lastApplied)\r\n\t\tif err := n.store.Apply(e.Index, e.Cmd); err != nil {\r\n\t\t\tpanic(err)\r\n\t\t}\r\n\t}\r\n}\r\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "quorum() receives the peer list, which excludes the local node, so the cluster size is len(peers)+1. Dividing len(peers) by two gives the right majority for 3 and 5 nodes by coincidence, but for 4 nodes it yields 2 and for 6 nodes 3, i.e. half of the cluster. Because both elections and commit advancement use quorum(), each half of an even split can elect its own leader and commit writes, and when the partition heals the lower-term side's acknowledged entries are truncated by the new leader. Computing the majority from the full cluster size, (len(peers)+1)/2 + 1, makes 4 nodes need 3 and 6 need 4, so a half can neither elect nor commit and acknowledged writes survive."
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "transfer/mover.go",
+          "content": "package transfer\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n)\n\nvar ErrBadQuantity = errors.New(\"quantity must be positive\")\n\n// Move is one stock transfer between two warehouses.\ntype Move struct {\n\tFrom, To, SKU string\n\tQty           int\n}\n\ntype Mover struct {\n\tStore *Store\n}\n\n// Move debits the source and credits the destination atomically.\nfunc (m *Mover) Move(mv Move) error {\n\tif mv.Qty <= 0 {\n\t\treturn ErrBadQuantity\n\t}\n\ttx := m.Store.Begin()\n\tdefer tx.Rollback()\n\tif err := tx.Debit(mv.From, mv.SKU, mv.Qty); err != nil {\n\t\treturn fmt.Errorf(\"debit %s: %w\", mv.From, err)\n\t}\n\tif err := tx.Credit(mv.To, mv.SKU, mv.Qty); err != nil {\n\t\treturn fmt.Errorf(\"credit %s: %w\", mv.To, err)\n\t}\n\treturn tx.Commit()\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "Move begins a transaction, and Debit/Credit take a warehouse lock that is only released by Commit or Rollback. Every early return on an error path leaves the transaction open, so the lock is held forever and the next transfer from or to that warehouse gets ErrLocked, while the stock numbers stay correct because nothing was committed. Adding defer tx.Rollback() right after Begin releases the locks on every exit path; Rollback after a successful Commit is a no-op, so the happy path is unchanged."
+  ]
+}

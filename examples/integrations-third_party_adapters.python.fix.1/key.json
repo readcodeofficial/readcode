@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "shipping/adapter.py",
+          "content": "from shipping.models import Rate\n\nDEFAULT_ETA_DAYS = 7\n\n\ndef parse_rate(raw):\n    base = raw[\"base_cents\"]\n    surcharge = raw.get(\"surcharge_cents\") or 0\n    eta_days = raw.get(\"eta_days\") or DEFAULT_ETA_DAYS\n    return Rate(service=raw[\"service\"], price_cents=base + surcharge, eta_days=eta_days)\n\n\ndef fetch_rates(client, parcel):\n    body = client.quote(parcel.weight_grams, parcel.destination_zip)\n    rates = []\n    for raw in body.get(\"rates\", []):\n        if raw.get(\"available\", True) is False:\n            continue\n        rates.append(parse_rate(raw))\n    return rates\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "dict.get(key, default) only uses the default when the key is missing. This carrier sends the key with an explicit null for 'not applicable' and 'unknown', so surcharge_cents is None and base + None raises TypeError, while eta_days stays None and later breaks sorting by delivery time. Using `raw.get(key) or default` treats both a missing key and a null as 'use the default'. That is safe here because 0 surcharge and a 0-day ETA both map to the same sensible values (a zero surcharge stays 0, and a missing or zero ETA is replaced by the default estimate)."
+  ]
+}

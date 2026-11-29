@@ -1,0 +1,28 @@
+{
+  "id": "0b6f88ec-e18d-49f9-a84b-b40ad2f157ff",
+  "title": "Ticket sales API: request metrics with a runaway label",
+  "name": "Route metric labels",
+  "createdAt": "2026-11-29T02:42:13.674Z",
+  "durationMinutes": 20,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "After the ticket sale for a big concert, our metrics backend rejected the ticket API's /metrics scrape for being too large, and the dashboard that charts request rate per endpoint became unreadable: thousands of one-request series, one per order. Status codes and latency numbers themselves are correct. Fix httpmetrics/middleware.go so the tests pass.",
+      "editable": [
+        "httpmetrics/middleware.go"
+      ],
+      "tests": [
+        {
+          "path": "metrics_test.go",
+          "content": "package tests\n\nimport (\n\t\"fmt\"\n\t\"math\"\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"testing\"\n\n\t\"exercise/src/httpmetrics\"\n)\n\nfunc setup() (http.Handler, *httpmetrics.Registry) {\n\treg := httpmetrics.NewRegistry()\n\treturn httpmetrics.NewAPI(reg, httpmetrics.NewClock()), reg\n}\n\nfunc call(h http.Handler, method, path string) int {\n\trec := httptest.NewRecorder()\n\th.ServeHTTP(rec, httptest.NewRequest(method, path, nil))\n\treturn rec.Code\n}\n\nfunc TestStatusLabelsAreRecorded(t *testing.T) {\n\th, reg := setup()\n\tcall(h, \"GET\", \"/orders/1\")\n\tcall(h, \"GET\", \"/orders/2\")\n\tcall(h, \"POST\", \"/orders\")\n\tcall(h, \"GET\", \"/orders/500\")\n\tif n := reg.Total(\"http_requests_total\", map[string]string{\"status\": \"200\"}); n != 2 {\n\t\tt.Fatalf(\"200s = %d, want 2\", n)\n\t}\n\tif n := reg.Total(\"http_requests_total\", map[string]string{\"status\": \"201\", \"method\": \"POST\"}); n != 1 {\n\t\tt.Fatalf(\"201 POSTs = %d, want 1\", n)\n\t}\n\tif n := reg.Total(\"http_requests_total\", map[string]string{\"status\": \"500\"}); n != 1 {\n\t\tt.Fatalf(\"500s = %d, want 1\", n)\n\t}\n}\n\nfunc TestHandlerThatNeverCallsWriteHeaderCountsAs200(t *testing.T) {\n\th, reg := setup()\n\tcall(h, \"GET\", \"/healthz\")\n\tif n := reg.Total(\"http_requests_total\", map[string]string{\"status\": \"200\", \"method\": \"GET\"}); n != 1 {\n\t\tt.Fatalf(\"healthz should count as a 200, got %d\", n)\n\t}\n}\n\nfunc TestLatencyIsRecordedInSeconds(t *testing.T) {\n\th, reg := setup()\n\tcall(h, \"GET\", \"/orders/999\")\n\tcall(h, \"POST\", \"/orders\")\n\tcount, sum := reg.Observations(\"http_request_duration_seconds\")\n\tif count != 2 || math.Abs(sum-0.29) > 1e-9 {\n\t\tt.Fatalf(\"count=%d sum=%v, want 2 and 0.29 seconds\", count, sum)\n\t}\n}\n\nfunc TestHistogramBucketsAreCumulative(t *testing.T) {\n\treg := httpmetrics.NewRegistry()\n\tk := map[string]string{\"route\": \"x\"}\n\tfor _, v := range []float64{0.02, 0.07, 0.3, 2} {\n\t\treg.Observe(\"d\", k, v)\n\t}\n\twant := map[float64]int{0.05: 1, 0.1: 2, 0.5: 3, 1: 3}\n\tfor ub, n := range want {\n\t\tif got := reg.Bucket(\"d\", httpmetrics.Key(k), ub); got != n {\n\t\t\tt.Errorf(\"le=%v: got %d, want %d\", ub, got, n)\n\t\t}\n\t}\n}\n\nfunc TestRequestsAreCountedPerRouteTemplate(t *testing.T) {\n\th, reg := setup()\n\tcall(h, \"GET\", \"/orders/1\")\n\tcall(h, \"GET\", \"/orders/2\")\n\tcall(h, \"GET\", \"/orders/3\")\n\tn := reg.Total(\"http_requests_total\", map[string]string{\"route\": \"GET /orders/{id}\", \"status\": \"200\"})\n\tif n != 3 {\n\t\tt.Fatalf(\"route %q count = %d, want 3\\n%s\", \"GET /orders/{id}\", n, reg.Expose())\n\t}\n}\n\nfunc TestSeriesCountDoesNotGrowWithOrderIDs(t *testing.T) {\n\th, reg := setup()\n\tfor i := 1; i <= 200; i++ {\n\t\tcall(h, \"GET\", fmt.Sprintf(\"/orders/%d\", i))\n\t}\n\tgot := reg.Series(\"http_requests_total\")\n\tfmt.Printf(\"series after 200 distinct orders: %d\\n\", got)\n\tif got > 2 {\n\t\tt.Fatalf(\"200 requests to one endpoint produced %d series\", got)\n\t}\n}\n\nfunc TestUnknownPathsShareOneSeries(t *testing.T) {\n\th, reg := setup()\n\tfor _, p := range []string{\"/wp-login.php\", \"/admin/x1\", \"/admin/x2\", \"/.env\"} {\n\t\tif code := call(h, \"GET\", p); code != 404 {\n\t\t\tt.Fatalf(\"%s: %d\", p, code)\n\t\t}\n\t}\n\tif reg.Series(\"http_requests_total\") != 1 {\n\t\tt.Fatalf(\"404 probes created %d series, want 1:\\n%s\", reg.Series(\"http_requests_total\"), reg.Expose())\n\t}\n\tif n := reg.Total(\"http_requests_total\", map[string]string{\"route\": \"unmatched\", \"status\": \"404\"}); n != 4 {\n\t\tt.Fatalf(\"unmatched 404s = %d, want 4\", n)\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.observability.metrics",
+    "backend.api.rest_design"
+  ]
+}

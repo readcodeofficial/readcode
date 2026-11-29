@@ -1,0 +1,29 @@
+{
+  "id": "c60dec73-9b2f-4fcb-b7a0-f39000ac21cd",
+  "title": "Product catalog cache: price and name changes that do not show up",
+  "name": "Catalog cache invalidation",
+  "createdAt": "2026-11-29T02:35:38.452Z",
+  "durationMinutes": 20,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "After merchandising changes a product's price or translated name, the storefront keeps showing the old values until the service is restarted. The database has the new data, and products nobody has changed look fine. Fix ProductCache.java so the tests pass.",
+      "editable": [
+        "catalog/ProductCache.java"
+      ],
+      "tests": [
+        {
+          "path": "catalog/CatalogServiceTest.java",
+          "content": "package catalog;\n\nimport static readcode.Assert.*;\n\nimport java.util.Map;\nimport java.util.NoSuchElementException;\n\npublic class CatalogServiceTest {\n    private ProductRepository repository;\n    private ProductCache cache;\n    private CatalogService catalog;\n\n    public void setUp() {\n        repository = new ProductRepository();\n        repository.put(\"kettle\", 4_500, Map.of(\"en\", \"Kettle\", \"fr\", \"Bouilloire\"));\n        repository.put(\"toaster\", 3_000, Map.of(\"en\", \"Toaster\"));\n        cache = new ProductCache(repository);\n        catalog = new CatalogService(repository, cache);\n    }\n\n    public void testFirstReadLoadsFromRepository() {\n        Product p = catalog.product(\"kettle\", \"en\");\n        assertEquals(\"Kettle\", p.name());\n        assertEquals(4_500L, p.priceCents());\n        assertEquals(1L, repository.reads());\n    }\n\n    public void testSecondReadIsServedFromCache() {\n        catalog.product(\"kettle\", \"en\");\n        catalog.product(\"kettle\", \"en\");\n        assertEquals(1L, repository.reads(), \"second read should not hit the repository\");\n    }\n\n    public void testLocalesAreCachedSeparately() {\n        assertEquals(\"Bouilloire\", catalog.product(\"kettle\", \"fr\").name());\n        assertEquals(\"Kettle\", catalog.product(\"kettle\", \"en\").name());\n        assertEquals(2L, cache.size());\n    }\n\n    public void testPriceChangeIsVisibleInEveryLocale() {\n        catalog.product(\"kettle\", \"en\");\n        catalog.product(\"kettle\", \"fr\");\n        catalog.changePrice(\"kettle\", 3_900);\n        long en = catalog.product(\"kettle\", \"en\").priceCents();\n        long fr = catalog.product(\"kettle\", \"fr\").priceCents();\n        System.out.println(\"prices after change: en=\" + en + \" fr=\" + fr + \", cache size=\" + cache.size());\n        assertEquals(3_900L, en, \"english page still shows the old price\");\n        assertEquals(3_900L, fr, \"french page still shows the old price\");\n    }\n\n    public void testRenameShowsNewNameAfterInvalidation() {\n        catalog.product(\"kettle\", \"fr\");\n        catalog.rename(\"kettle\", \"fr\", \"Bouilloire electrique\");\n        assertEquals(\"Bouilloire electrique\", catalog.product(\"kettle\", \"fr\").name());\n    }\n\n    public void testInvalidatingOneProductKeepsOthersCached() {\n        catalog.product(\"kettle\", \"en\");\n        catalog.product(\"toaster\", \"en\");\n        catalog.changePrice(\"kettle\", 3_900);\n        long before = repository.reads();\n        catalog.product(\"toaster\", \"en\");\n        assertEquals(before, repository.reads(), \"toaster must still be served from cache\");\n    }\n\n    public void testUnknownSkuIsReported() {\n        assertThrows(NoSuchElementException.class, () -> catalog.product(\"blender\", \"en\"));\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.caching.cache_invalidation",
+    "backend.caching.cache_aside_vs_write_through",
+    "backend.caching.ttls_and_expiry"
+  ]
+}

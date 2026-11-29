@@ -1,0 +1,28 @@
+{
+  "id": "de8d516e-d850-465b-a66f-b064852efece",
+  "title": "Storefront pricing: the cart preview and the checkout both compute totals",
+  "name": "Cart Totals Drift",
+  "createdAt": "2026-11-29T02:38:10.158Z",
+  "durationMinutes": 20,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Customers with a discount coupon see one total in the cart preview and are charged a higher amount at checkout; the difference is always a bit of tax on the discounted part. Fix Checkout.Charge so the tests pass.",
+      "editable": [
+        "pricing/checkout.go"
+      ],
+      "tests": [
+        {
+          "path": "pricing_test.go",
+          "content": "package tests\n\nimport (\n\t\"errors\"\n\t\"testing\"\n\n\t\"exercise/src/pricing\"\n)\n\ntype fakeGateway struct {\n\tcharges []int64\n\tfail    error\n}\n\nfunc (g *fakeGateway) Charge(ref string, cents int64) error {\n\tif g.fail != nil {\n\t\treturn g.fail\n\t}\n\tg.charges = append(g.charges, cents)\n\treturn nil\n}\n\nfunc cart(coupon *pricing.Coupon) pricing.Cart {\n\treturn pricing.Cart{\n\t\tItems:  []pricing.Line{{SKU: \"mug\", UnitCents: 1250, Qty: 2}, {SKU: \"tee\", UnitCents: 2599, Qty: 1}},\n\t\tCoupon: coupon,\n\t\tTaxBP:  825,\n\t}\n}\n\nfunc TestQuoteWithoutCoupon(t *testing.T) {\n\tq, err := pricing.Quote(cart(nil))\n\tif err != nil || q.Subtotal != 5099 || q.Tax != 421 || q.Total != 5520 {\n\t\tt.Fatalf(\"Quote = %+v, %v\", q, err)\n\t}\n}\n\nfunc TestQuoteTaxesDiscountedSubtotal(t *testing.T) {\n\tq, _ := pricing.Quote(cart(&pricing.Coupon{Code: \"SAVE20\", Percent: 20}))\n\tif q.Discount != 1019 || q.Tax != 337 || q.Total != 4417 {\n\t\tt.Fatalf(\"Quote = %+v\", q)\n\t}\n}\n\nfunc TestChargeWithoutCouponMatchesQuote(t *testing.T) {\n\tgw := &fakeGateway{}\n\tr, err := pricing.NewCheckout(gw).Charge(cart(nil))\n\tif err != nil || len(gw.charges) != 1 || gw.charges[0] != 5520 || r.Totals.Total != 5520 {\n\t\tt.Fatalf(\"receipt %+v err %v charges %v\", r, err, gw.charges)\n\t}\n}\n\nfunc TestChargeMatchesPreviewWithCoupon(t *testing.T) {\n\tc := cart(&pricing.Coupon{Code: \"SAVE20\", Percent: 20})\n\tquote, _ := pricing.Quote(c)\n\tgw := &fakeGateway{}\n\tr, err := pricing.NewCheckout(gw).Charge(c)\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\tt.Logf(\"preview total=%d, charged total=%d\", quote.Total, gw.charges[0])\n\tif gw.charges[0] != quote.Total {\n\t\tt.Fatalf(\"customer was previewed %d but charged %d\", quote.Total, gw.charges[0])\n\t}\n\tif r.Totals != quote {\n\t\tt.Fatalf(\"receipt totals %+v differ from quote %+v\", r.Totals, quote)\n\t}\n}\n\nfunc TestChargeTaxIsOnDiscountedAmount(t *testing.T) {\n\tr, _ := pricing.NewCheckout(&fakeGateway{}).Charge(cart(&pricing.Coupon{Code: \"HALF\", Percent: 50}))\n\tif r.Totals.Tax != 210 {\n\t\tt.Fatalf(\"tax = %d, want 210 (8.25 percent of 2550)\", r.Totals.Tax)\n\t}\n}\n\nfunc TestEmptyCartIsRejectedWithoutCharging(t *testing.T) {\n\tgw := &fakeGateway{}\n\t_, err := pricing.NewCheckout(gw).Charge(pricing.Cart{TaxBP: 825})\n\tif !errors.Is(err, pricing.ErrEmptyCart) || len(gw.charges) != 0 {\n\t\tt.Fatalf(\"err = %v, charges = %v\", err, gw.charges)\n\t}\n}\n\nfunc TestGatewayFailureIsReported(t *testing.T) {\n\tboom := errors.New(\"card declined\")\n\t_, err := pricing.NewCheckout(&fakeGateway{fail: boom}).Charge(cart(nil))\n\tif !errors.Is(err, boom) {\n\t\tt.Fatalf(\"err = %v, want it to wrap the gateway error\", err)\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.design.code_duplication",
+    "backend.data.money_and_ledgers"
+  ]
+}

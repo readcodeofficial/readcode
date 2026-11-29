@@ -1,0 +1,28 @@
+{
+  "id": "eb3821ce-b25d-4228-85d6-7eda19353f66",
+  "title": "Payment webhook receiver: a panic guard that does not guard",
+  "name": "Webhook panic guard",
+  "createdAt": "2026-11-29T02:40:37.253Z",
+  "durationMinutes": 19,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Our payment webhook receiver has a Recover middleware so a bad event can never take the handler down, but when a refund event arrived with an empty line list the request blew up with a stack trace in the logs, no JSON error was returned to the payment provider, and it retried the event forever. Other event types behave. Fix webhook/boundary.go so the tests pass.",
+      "editable": [
+        "webhook/boundary.go"
+      ],
+      "tests": [
+        {
+          "path": "webhook_test.go",
+          "content": "package tests\n\nimport (\n\t\"fmt\"\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"strings\"\n\t\"testing\"\n\n\t\"exercise/src/webhook\"\n)\n\nfunc setup() (http.Handler, *webhook.Ledger, *webhook.MemLog) {\n\tledger := &webhook.Ledger{}\n\tlog := &webhook.MemLog{}\n\treturn webhook.NewServer(&webhook.Processor{Ledger: ledger}, log), ledger, log\n}\n\n// serve runs the request and reports a panic that escaped the handler as a\n// test failure instead of crashing the whole test binary.\nfunc serve(t *testing.T, h http.Handler, method, path, body string) (rec *httptest.ResponseRecorder, escaped any) {\n\tt.Helper()\n\trec = httptest.NewRecorder()\n\tdefer func() { escaped = recover() }()\n\th.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))\n\treturn rec, nil\n}\n\nfunc TestChargeEventIsRecorded(t *testing.T) {\n\th, ledger, _ := setup()\n\trec, esc := serve(t, h, \"POST\", \"/webhook\", `{\"id\":\"e1\",\"type\":\"charge\",\"lines\":[{\"sku\":\"a\",\"cents\":500},{\"sku\":\"b\",\"cents\":250}]}`)\n\tif esc != nil || rec.Code != 200 {\n\t\tt.Fatalf(\"code=%d escaped=%v\", rec.Code, esc)\n\t}\n\tif got := ledger.Entries(); len(got) != 1 || got[0] != \"charge e1 750\" {\n\t\tt.Fatalf(\"ledger = %v\", got)\n\t}\n}\n\nfunc TestPanickingEventDoesNotEscapeTheHandler(t *testing.T) {\n\th, _, _ := setup()\n\t_, esc := serve(t, h, \"POST\", \"/webhook\", `{\"id\":\"e2\",\"type\":\"refund\",\"lines\":[]}`)\n\tif esc != nil {\n\t\tt.Fatalf(\"panic escaped the Recover middleware: %v\", esc)\n\t}\n}\n\nfunc TestPanicBecomesJSON500WithoutLeakingDetails(t *testing.T) {\n\th, _, _ := setup()\n\trec, _ := serve(t, h, \"POST\", \"/webhook\", `{\"id\":\"e3\",\"type\":\"refund\",\"lines\":[]}`)\n\tif rec.Code != 500 {\n\t\tt.Fatalf(\"status = %d, want 500\", rec.Code)\n\t}\n\tif ct := rec.Header().Get(\"Content-Type\"); ct != \"application/json\" {\n\t\tt.Fatalf(\"content type = %q\", ct)\n\t}\n\tif body := rec.Body.String(); strings.Contains(body, \"index out of range\") || !strings.Contains(body, `\"error\"`) {\n\t\tt.Fatalf(\"body should be a generic JSON error, got %q\", body)\n\t}\n}\n\nfunc TestPanicIsLoggedWithRequestAndValue(t *testing.T) {\n\th, _, log := setup()\n\tserve(t, h, \"POST\", \"/webhook\", `{\"id\":\"e4\",\"type\":\"refund\",\"lines\":[]}`)\n\tlines := log.Lines()\n\tfmt.Printf(\"log lines: %q\\n\", lines)\n\tif len(lines) != 1 || !strings.Contains(lines[0], \"POST /webhook\") || !strings.Contains(lines[0], \"index out of range\") {\n\t\tt.Fatalf(\"expected one log line naming the request and the panic value, got %q\", lines)\n\t}\n}\n\nfunc TestServerKeepsServingAfterAPanic(t *testing.T) {\n\th, ledger, _ := setup()\n\tserve(t, h, \"POST\", \"/webhook\", `{\"id\":\"e5\",\"type\":\"refund\",\"lines\":[]}`)\n\trec, esc := serve(t, h, \"POST\", \"/webhook\", `{\"id\":\"e6\",\"type\":\"refund\",\"lines\":[{\"sku\":\"a\",\"cents\":100}]}`)\n\tif esc != nil || rec.Code != 200 {\n\t\tt.Fatalf(\"next request: code=%d escaped=%v\", rec.Code, esc)\n\t}\n\tif got := ledger.Entries(); len(got) != 1 || got[0] != \"refund e6 a 100\" {\n\t\tt.Fatalf(\"ledger = %v\", got)\n\t}\n}\n\nfunc TestOrdinaryErrorsKeepTheirStatusCodes(t *testing.T) {\n\th, _, log := setup()\n\tif rec, _ := serve(t, h, \"POST\", \"/webhook\", `{nope`); rec.Code != 400 {\n\t\tt.Fatalf(\"bad json: %d\", rec.Code)\n\t}\n\tif rec, _ := serve(t, h, \"POST\", \"/webhook\", `{\"id\":\"e7\",\"type\":\"dispute\"}`); rec.Code != 422 {\n\t\tt.Fatalf(\"unknown type: %d\", rec.Code)\n\t}\n\tif rec, _ := serve(t, h, \"GET\", \"/webhook\", ``); rec.Code != 405 {\n\t\tt.Fatalf(\"wrong method: %d\", rec.Code)\n\t}\n\tif len(log.Lines()) != 0 {\n\t\tt.Fatalf(\"ordinary errors must not be logged as panics: %q\", log.Lines())\n\t}\n}\n\nfunc TestAbortHandlerIsStillPropagated(t *testing.T) {\n\th, _, log := setup()\n\trec, esc := serve(t, h, \"GET\", \"/abort\", ``)\n\tif esc != http.ErrAbortHandler {\n\t\tt.Fatalf(\"http.ErrAbortHandler must keep unwinding, escaped=%v code=%d\", esc, rec.Code)\n\t}\n\tif len(log.Lines()) != 0 {\n\t\tt.Fatalf(\"abort is not an error to log: %q\", log.Lines())\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.errors.panics_and_exceptions_at_boundaries",
+    "backend.api.status_codes_and_error_responses"
+  ]
+}

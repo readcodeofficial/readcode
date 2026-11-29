@@ -1,0 +1,29 @@
+{
+  "id": "185dc48b-bb4a-46b4-bd42-a45e047aa322",
+  "title": "Blog CMS on a small home-grown ORM: new posts that arrive with someone else's tags",
+  "name": "Blog ORM defaults",
+  "createdAt": "2026-11-29T02:37:35.986Z",
+  "durationMinutes": 18,
+  "language": "Python",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Editors report that some new drafts show up already tagged with tags they never added, and that those tags seem to come from whichever draft was created earlier in the day. It only affects posts created in the same server process; after a restart the first draft is clean, and posts loaded from the database always look right. Fix blog/orm.py so the tests pass.",
+      "editable": [
+        "blog/orm.py"
+      ],
+      "tests": [
+        {
+          "path": "test_blog.py",
+          "content": "import unittest\n\nfrom blog.models import Post\nfrom blog.service import open_blog\n\n\nclass BlogTest(unittest.TestCase):\n    def setUp(self):\n        # earlier tests may have touched the model defaults; start every test clean\n        for field in Post.fields.values():\n            if isinstance(field.default, (list, dict)):\n                field.default.clear()\n        self.blog = open_blog()\n\n    def test_tags_given_at_creation_are_saved(self):\n        post = self.blog.new_draft(\"Hello\", tags=[\"Python\", \" SQL \"])\n        self.assertEqual(self.blog.session.get(Post, post.id).tags, [\"python\", \"sql\"])\n\n    def test_untagged_draft_does_not_inherit_tags_from_an_earlier_draft(self):\n        self.blog.new_draft(\"First\", tags=[\"python\"])\n        second = self.blog.new_draft(\"Second\")\n        print(\"second draft tags:\", second.tags)\n        self.assertEqual(second.tags, [])\n        self.assertEqual(self.blog.session.get(Post, second.id).tags, [])\n\n    def test_two_new_posts_have_independent_tag_lists(self):\n        a, b = Post(title=\"a\"), Post(title=\"b\")\n        a.tags.append(\"x\")\n        self.assertEqual(b.tags, [])\n\n    def test_two_new_posts_have_independent_meta(self):\n        a, b = Post(title=\"a\"), Post(title=\"b\")\n        a.meta[\"flag\"] = True\n        self.assertEqual(b.meta, {})\n\n    def test_scalar_defaults_are_applied(self):\n        post = self.blog.new_draft(\"Plain\")\n        self.assertEqual((post.status, post.body), (\"draft\", \"\"))\n\n    def test_adding_a_tag_to_a_saved_post_leaves_other_posts_alone(self):\n        a = self.blog.new_draft(\"A\")\n        b = self.blog.new_draft(\"B\")\n        self.blog.add_tag(a.id, \"news\")\n        self.assertEqual([p.title for p in self.blog.tagged(\"news\")], [\"A\"])\n        self.assertEqual(self.blog.session.get(Post, b.id).tags, [])\n\n    def test_publish_updates_status_and_meta(self):\n        post = self.blog.new_draft(\"Launch\")\n        published = self.blog.publish(post.id)\n        self.assertEqual(published.status, \"published\")\n        self.assertEqual(self.blog.session.get(Post, post.id).meta, {\"published_by\": \"editor\"})\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.data.orm_pitfalls",
+    "backend.data.transactions_and_isolation_levels",
+    "backend.testing.unit_test_design"
+  ]
+}

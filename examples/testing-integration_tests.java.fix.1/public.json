@@ -1,0 +1,27 @@
+{
+  "id": "278873a5-d208-4d72-bad8-ffe8fd928d60",
+  "title": "Warehouse stock transfers tested against an in-memory database fake whose rollback is not faithful",
+  "name": "Fake database rollback",
+  "createdAt": "2026-11-29T02:45:21.305Z",
+  "durationMinutes": 20,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Our integration tests for stock transfers run against StockDb, an in-memory stand-in for the real database. When a transfer fails halfway (for example an unknown destination), the real database rolls everything back, but with the stand-in the source location stays debited, so tests that retry or add up totals after a failure give wrong numbers and hide real behaviour. Fix StockDb so its transactions behave like the real thing and the tests pass.",
+      "editable": [
+        "warehouse/StockDb.java"
+      ],
+      "tests": [
+        {
+          "path": "warehouse/StockServiceTest.java",
+          "content": "package warehouse;\n\nimport static readcode.Assert.*;\n\npublic class StockServiceTest {\n    private StockDb db;\n    private StockService service;\n\n    public void setUp() {\n        db = new StockDb();\n        db.insert(new Stock(\"widget\", \"north\", 10));\n        db.insert(new Stock(\"widget\", \"south\", 4));\n        db.insert(new Stock(\"gadget\", \"north\", 7));\n        service = new StockService(db);\n    }\n\n    public void testTransferMovesStock() {\n        service.transfer(\"widget\", \"north\", \"south\", 3);\n        assertEquals(7, service.onHand(\"widget\", \"north\"));\n        assertEquals(7, service.onHand(\"widget\", \"south\"));\n    }\n\n    public void testInsufficientStockChangesNothing() {\n        assertThrows(IllegalStateException.class, () -> service.transfer(\"widget\", \"north\", \"south\", 11));\n        assertEquals(10, service.onHand(\"widget\", \"north\"));\n        assertEquals(4, service.onHand(\"widget\", \"south\"));\n    }\n\n    public void testUnknownDestinationRollsTheSourceBack() {\n        assertThrows(IllegalArgumentException.class, () -> service.transfer(\"widget\", \"north\", \"mars\", 3));\n        System.out.println(\"north after the failed transfer: \" + service.onHand(\"widget\", \"north\"));\n        assertEquals(10, service.onHand(\"widget\", \"north\"), \"the debit must be undone when the transfer fails\");\n    }\n\n    public void testRollbackLeavesOtherRowsAlone() {\n        assertThrows(IllegalArgumentException.class, () -> service.transfer(\"widget\", \"north\", \"mars\", 3));\n        assertEquals(7, service.onHand(\"gadget\", \"north\"));\n        assertEquals(4, service.onHand(\"widget\", \"south\"));\n    }\n\n    public void testTransferWorksAfterAFailedAttempt() {\n        assertThrows(IllegalArgumentException.class, () -> service.transfer(\"widget\", \"north\", \"mars\", 6));\n        service.transfer(\"widget\", \"north\", \"south\", 6);\n        assertEquals(4, service.onHand(\"widget\", \"north\"));\n        assertEquals(10, service.onHand(\"widget\", \"south\"));\n    }\n\n    public void testTotalStockIsConservedAcrossFailuresAndSuccesses() {\n        int before = db.total(\"widget\");\n        assertThrows(IllegalArgumentException.class, () -> service.transfer(\"widget\", \"north\", \"mars\", 2));\n        service.transfer(\"widget\", \"south\", \"north\", 1);\n        assertThrows(IllegalArgumentException.class, () -> service.transfer(\"widget\", \"north\", \"venus\", 5));\n        assertEquals(before, db.total(\"widget\"), \"units were created or destroyed\");\n    }\n\n    public void testNonPositiveQuantityIsRejected() {\n        assertThrows(IllegalArgumentException.class, () -> service.transfer(\"widget\", \"north\", \"south\", 0));\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.testing.integration_tests"
+  ]
+}

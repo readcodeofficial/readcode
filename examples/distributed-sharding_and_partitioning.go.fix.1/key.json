@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "shard/router.go",
+          "content": "package shard\n\nimport (\n\t\"errors\"\n\t\"sort\"\n)\n\nvar ErrNoNodes = errors.New(\"shard: cluster has no nodes\")\n\n// Router decides which storage node owns a partition key. Nodes are given as\n// name -> address so operators can rename or readdress them in the cluster\n// config without touching code.\ntype Router struct {\n\tnames []string\n\taddrs map[string]string\n}\n\nfunc NewRouter(nodes map[string]string) (*Router, error) {\n\tif len(nodes) == 0 {\n\t\treturn nil, ErrNoNodes\n\t}\n\tr := &Router{addrs: make(map[string]string, len(nodes))}\n\tfor name, addr := range nodes {\n\t\tr.names = append(r.names, name)\n\t\tr.addrs[name] = addr\n\t}\n\tsort.Strings(r.names)\n\treturn r, nil\n}\n\n// Primary returns the name of the node that owns key.\nfunc (r *Router) Primary(key string) string {\n\treturn r.names[int(hashKey(key))%len(r.names)]\n}\n\n// Replica returns the node that holds the second copy of key: the next node\n// after the primary, wrapping around.\nfunc (r *Router) Replica(key string) string {\n\ti := int(hashKey(key)) % len(r.names)\n\treturn r.names[(i+1)%len(r.names)]\n}\n\n// Addr returns the network address of a node.\nfunc (r *Router) Addr(name string) string {\n\treturn r.addrs[name]\n}\n\n// Nodes lists the node names in slot order.\nfunc (r *Router) Nodes() []string {\n\treturn append([]string(nil), r.names...)\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "NewRouter collects the node names by ranging over the map it is given, and Go randomises map iteration order on every range. hash(key) % len(names) therefore indexes a differently ordered slice in each process, so a restarted service looks for a device on a different node than the one that wrote it, even though the hash and the node set are identical. Sorting the names after collecting them gives every router, in every process, the same slot-to-node assignment, so reads find the data that earlier writes placed."
+  ]
+}

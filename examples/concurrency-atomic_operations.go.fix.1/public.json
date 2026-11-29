@@ -1,0 +1,28 @@
+{
+  "id": "92092494-f149-4116-ba10-3bd7a12c3d35",
+  "title": "Flash-sale stock counter built on atomics with tiered pricing",
+  "name": "Flash sale stock counter",
+  "createdAt": "2026-11-29T02:36:10.631Z",
+  "durationMinutes": 20,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "A limited-edition sneaker drop had 500 pairs. The dashboard says 500 sold, yet the stock counter still showed 31 pairs left, and the warehouse received 531 orders' worth of reservations during the first minute. The counters are all atomics, so nobody expected locking trouble. Fix Sale so the tests pass.",
+      "editable": [
+        "flashsale/sale.go"
+      ],
+      "tests": [
+        {
+          "path": "flashsale_test.go",
+          "content": "package tests\n\nimport (\n\t\"errors\"\n\t\"sync\"\n\t\"testing\"\n\t\"time\"\n\n\t\"exercise/src/flashsale\"\n)\n\n// gatedPricing makes concurrent buyers overlap: UnitPrice waits until `peers`\n// callers have asked for a quote (or 100ms pass), so every buyer has seen the\n// same stock level before any of them updates it.\ntype gatedPricing struct {\n\tinner   flashsale.Pricing\n\tmu      sync.Mutex\n\tpeers   int\n\tarrived int\n\topen    chan struct{}\n}\n\nfunc newGated(inner flashsale.Pricing, peers int) *gatedPricing {\n\treturn &gatedPricing{inner: inner, peers: peers, open: make(chan struct{})}\n}\n\nfunc (g *gatedPricing) UnitPrice(remaining int64) int64 {\n\tg.mu.Lock()\n\tg.arrived++\n\tif g.arrived == g.peers {\n\t\tclose(g.open)\n\t}\n\tg.mu.Unlock()\n\tselect {\n\tcase <-g.open:\n\tcase <-time.After(100 * time.Millisecond):\n\t}\n\treturn g.inner.UnitPrice(remaining)\n}\n\nvar flat = flashsale.TieredPricing{Base: 1000}\n\n// buyAll runs `buyers` concurrent purchases and returns the receipts of the\n// ones that succeeded.\nfunc buyAll(s *flashsale.Sale, buyers int, each int64) []flashsale.Receipt {\n\tvar wg sync.WaitGroup\n\tvar mu sync.Mutex\n\tvar receipts []flashsale.Receipt\n\tfor i := 0; i < buyers; i++ {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tr, err := s.Buy(\"buyer\", each)\n\t\t\tif err == nil {\n\t\t\t\tmu.Lock()\n\t\t\t\treceipts = append(receipts, r)\n\t\t\t\tmu.Unlock()\n\t\t\t}\n\t\t}()\n\t}\n\twg.Wait()\n\treturn receipts\n}\n\nfunc TestBuyReducesStock(t *testing.T) {\n\ts := flashsale.NewSale(10, flat)\n\tr, err := s.Buy(\"ana\", 4)\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\tif r.Units != 4 || r.Total() != 4000 || s.Remaining() != 6 || s.Sold() != 4 {\n\t\tt.Fatalf(\"receipt=%+v remaining=%d sold=%d\", r, s.Remaining(), s.Sold())\n\t}\n}\n\nfunc TestSoldOutAndBadQuantity(t *testing.T) {\n\ts := flashsale.NewSale(3, flat)\n\tif _, err := s.Buy(\"ana\", 4); !errors.Is(err, flashsale.ErrSoldOut) {\n\t\tt.Fatalf(\"got %v, want ErrSoldOut\", err)\n\t}\n\tif _, err := s.Buy(\"ana\", 0); !errors.Is(err, flashsale.ErrBadQuantity) {\n\t\tt.Fatalf(\"got %v, want ErrBadQuantity\", err)\n\t}\n\tif s.Remaining() != 3 {\n\t\tt.Fatalf(\"rejected purchases changed the stock to %d\", s.Remaining())\n\t}\n}\n\nfunc TestTierPricingFollowsStock(t *testing.T) {\n\tp := flashsale.TieredPricing{Base: 1000, Tiers: []flashsale.Tier{{AtMost: 10, Cents: 3000}, {AtMost: 50, Cents: 2000}}}\n\ts := flashsale.NewSale(100, p)\n\tfirst, _ := s.Buy(\"ana\", 60)\n\tsecond, _ := s.Buy(\"ben\", 35)\n\tif first.UnitPrice != 1000 || second.UnitPrice != 2000 {\n\t\tt.Fatalf(\"unit prices %d and %d, want 1000 and 2000\", first.UnitPrice, second.UnitPrice)\n\t}\n\tif want := int64(60*1000 + 35*2000); s.Revenue() != want {\n\t\tt.Fatalf(\"revenue=%d, want %d\", s.Revenue(), want)\n\t}\n}\n\nfunc TestSimultaneousBuyersAllCounted(t *testing.T) {\n\ts := flashsale.NewSale(5, newGated(flat, 5))\n\tgot := buyAll(s, 5, 1)\n\tif len(got) != 5 || s.Remaining() != 0 {\n\t\tt.Fatalf(\"5 buyers took 1 unit each from 5: %d succeeded, %d units remain (want 5 and 0)\", len(got), s.Remaining())\n\t}\n}\n\nfunc TestNeverOversells(t *testing.T) {\n\ts := flashsale.NewSale(5, newGated(flat, 12))\n\tgot := buyAll(s, 12, 1)\n\tif len(got) != 5 || s.Remaining() != 0 {\n\t\tt.Fatalf(\"12 buyers for 5 units: %d succeeded, %d remain (want 5 and 0)\", len(got), s.Remaining())\n\t}\n}\n\nfunc TestSoldPlusRemainingIsConstant(t *testing.T) {\n\ts := flashsale.NewSale(10, newGated(flat, 8))\n\tbuyAll(s, 8, 2)\n\tt.Log(s.Summary())\n\tif s.Sold()+s.Remaining() != 10 {\n\t\tt.Fatalf(\"sold %d + remaining %d != 10 units\", s.Sold(), s.Remaining())\n\t}\n\tif s.Sold() != 10 {\n\t\tt.Fatalf(\"8 buyers of 2 units against 10 in stock: sold %d, want 10 (only 5 can succeed)\", s.Sold())\n\t}\n}\n\nfunc TestRevenueMatchesReceipts(t *testing.T) {\n\ts := flashsale.NewSale(6, newGated(flat, 6))\n\tvar sum int64\n\tfor _, r := range buyAll(s, 6, 1) {\n\t\tsum += r.Total()\n\t}\n\tif s.Revenue() != sum || sum != 6000 {\n\t\tt.Fatalf(\"revenue=%d, receipts sum=%d, want both 6000\", s.Revenue(), sum)\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.concurrency.atomic_operations",
+    "backend.concurrency.race_conditions"
+  ]
+}

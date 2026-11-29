@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "auth/OtpService.java",
+          "content": "package auth;\n\nimport java.time.Clock;\nimport java.time.Duration;\nimport java.time.Instant;\nimport java.util.HashMap;\nimport java.util.Map;\n\n/** Issues short-lived one-time login codes by email and verifies them. */\npublic final class OtpService {\n    private static final Duration TTL = Duration.ofMinutes(5);\n    private static final int MAX_FAILURES = 3;\n\n    private record Issued(String code, Instant expiresAt, int failures) {\n    }\n\n    private final Clock clock;\n    private final CodeGenerator generator;\n    private final Mailer mailer;\n    private final Map<String, Issued> issued = new HashMap<>();\n\n    public OtpService(Clock clock, CodeGenerator generator, Mailer mailer) {\n        this.clock = clock;\n        this.generator = generator;\n        this.mailer = mailer;\n    }\n\n    public void issue(String email) {\n        String code = generator.next();\n        issued.put(email, new Issued(code, clock.instant().plus(TTL), 0));\n        mailer.send(email, code);\n    }\n\n    /** True when the code matches the latest one issued to this email and has not expired. A code works once. */\n    public boolean verify(String email, String code) {\n        Issued entry = issued.get(email);\n        if (entry == null) return false;\n        if (clock.instant().isAfter(entry.expiresAt())) {\n            issued.remove(email);\n            return false;\n        }\n        if (!entry.code().equals(code)) {\n            int failures = entry.failures() + 1;\n            if (failures >= MAX_FAILURES) {\n                issued.remove(email);\n            } else {\n                issued.put(email, new Issued(entry.code(), entry.expiresAt(), failures));\n            }\n            return false;\n        }\n        issued.remove(email);\n        return true;\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "issue() computes the expiry from the injected clock, but verify() compares it against Instant.now(), the real system clock. With a fake clock in the past the expiry is long gone in real time, so every code looks expired; the tests were only green when someone set the fake start time close to the real date, and any slow run or date change could flip them. Reading the time from the injected clock in both places makes expiry depend only on the clock the caller controls, so behaviour is the same in production and deterministic in tests."
+  ]
+}

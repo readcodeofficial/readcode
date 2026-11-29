@@ -1,0 +1,28 @@
+{
+  "id": "082d213f-0832-411a-9d65-f88f9726d512",
+  "title": "Helpdesk ticket service with a read cache shared by every customer account",
+  "name": "Tenant ticket cache",
+  "createdAt": "2026-11-29T02:44:42.773Z",
+  "durationMinutes": 19,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "A customer opened ticket 1001 and saw another company's subject line and status. Ticket numbers restart at 1000 for every customer account, so several accounts have a ticket 1001. It does not happen right after a restart; it appears once someone from another account has already opened the same ticket number, and it also affects status updates. Fix TicketService.java so the tests pass.",
+      "editable": [
+        "support/TicketService.java"
+      ],
+      "tests": [
+        {
+          "path": "support/TicketServiceTest.java",
+          "content": "package support;\n\nimport static readcode.Assert.*;\n\nimport java.util.Optional;\n\npublic class TicketServiceTest {\n\n    private InMemoryTicketStore store;\n    private TicketService service;\n\n    public void setUp() {\n        store = new InMemoryTicketStore();\n        store.save(new Ticket(\"acme\", 1001, \"Printer on fire\", \"OPEN\"));\n        store.save(new Ticket(\"globex\", 1001, \"Cannot reset password\", \"OPEN\"));\n        store.save(new Ticket(\"globex\", 1002, \"Invoice question\", \"OPEN\"));\n        service = new TicketService(store);\n    }\n\n    public void testReadsOwnTicket() {\n        Ticket ticket = service.get(\"acme\", 1001).get();\n        assertEquals(\"Printer on fire\", ticket.subject());\n    }\n\n    public void testSameNumberInAnotherTenantIsADifferentTicket() {\n        service.get(\"acme\", 1001);\n        Ticket other = service.get(\"globex\", 1001).get();\n        System.out.println(\"globex asked for 1001 and got: \" + other);\n        assertEquals(\"globex\", other.tenantId(), \"must never receive another tenant's ticket\");\n        assertEquals(\"Cannot reset password\", other.subject());\n    }\n\n    public void testTenantWithoutThatTicketGetsNothing() {\n        service.get(\"acme\", 1001);\n        assertEquals(Optional.empty(), service.get(\"initech\", 1001), \"initech has no ticket 1001\");\n    }\n\n    public void testStatusUpdateDoesNotTouchOtherTenants() {\n        service.get(\"acme\", 1001);\n        service.get(\"globex\", 1001);\n        assertTrue(service.updateStatus(\"acme\", 1001, \"CLOSED\"));\n        assertEquals(\"OPEN\", service.get(\"globex\", 1001).get().status(), \"globex ticket must stay open\");\n        assertEquals(\"CLOSED\", service.get(\"acme\", 1001).get().status());\n    }\n\n    public void testRepeatedReadsHitTheCache() {\n        service.get(\"acme\", 1001);\n        service.get(\"acme\", 1001);\n        service.get(\"acme\", 1001);\n        assertEquals(1, store.reads(), \"only the first read should reach the store\");\n    }\n\n    public void testUpdateIsVisibleToSameTenant() {\n        service.get(\"globex\", 1002);\n        service.updateStatus(\"globex\", 1002, \"PENDING\");\n        assertEquals(\"PENDING\", service.get(\"globex\", 1002).get().status());\n    }\n\n    public void testUpdatingMissingTicketReturnsFalse() {\n        assertFalse(service.updateStatus(\"initech\", 1001, \"CLOSED\"));\n        assertEquals(Optional.empty(), service.get(\"initech\", 1001));\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.security.multi_tenant_isolation",
+    "backend.caching.cache_invalidation"
+  ]
+}

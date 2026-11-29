@@ -1,0 +1,28 @@
+{
+  "id": "35382f08-9304-4301-a24c-80ed86c8913d",
+  "title": "Shipping carrier adapter: turning a carrier's rate-quote JSON into our own rate objects",
+  "name": "Carrier rate adapter",
+  "createdAt": "2026-11-29T02:40:31.533Z",
+  "durationMinutes": 20,
+  "language": "Python",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "Checkout started failing with 'unsupported operand type(s) for +: int and NoneType' for some parcels, and for others the shipping options list is sorted wrongly or crashes when sorting by delivery time. The carrier's docs say optional fields are simply omitted, and our adapter has defaults for exactly that, yet the failures only show up on quotes where the carrier's response contains the optional fields. Fix shipping/adapter.py so the tests pass.",
+      "editable": [
+        "shipping/adapter.py"
+      ],
+      "tests": [
+        {
+          "path": "test_adapter.py",
+          "content": "import unittest\r\n\r\nfrom shipping.adapter import fetch_rates, parse_rate\r\nfrom shipping.carrier import FakeCarrierClient\r\nfrom shipping.models import Parcel\r\nfrom shipping.quotes import checkout_summary, fastest_option, shipping_options\r\n\r\nPARCEL = Parcel(weight_grams=1200, destination_zip=\"94107\")\r\n\r\nBODY = {\r\n    \"rates\": [\r\n        {\"service\": \"ground\", \"base_cents\": 850, \"surcharge_cents\": 120, \"eta_days\": 5},\r\n        {\"service\": \"express\", \"base_cents\": 1900, \"surcharge_cents\": None, \"eta_days\": 2},\r\n        {\"service\": \"economy\", \"base_cents\": 600, \"surcharge_cents\": 0, \"eta_days\": None},\r\n        {\"service\": \"overnight\", \"base_cents\": 4200, \"available\": False},\r\n    ]\r\n}\r\n\r\n\r\nclass AdapterTests(unittest.TestCase):\r\n    def test_complete_rate_is_parsed(self):\r\n        rate = parse_rate(BODY[\"rates\"][0])\r\n        self.assertEqual((rate.service, rate.price_cents, rate.eta_days), (\"ground\", 970, 5))\r\n\r\n    def test_omitted_optional_fields_use_defaults(self):\r\n        rate = parse_rate({\"service\": \"ground\", \"base_cents\": 500})\r\n        self.assertEqual((rate.price_cents, rate.eta_days), (500, 7))\r\n\r\n    def test_null_surcharge_counts_as_zero(self):\r\n        rate = parse_rate(BODY[\"rates\"][1])\r\n        self.assertEqual(rate.price_cents, 1900)\r\n\r\n    def test_null_eta_falls_back_to_default(self):\r\n        rate = parse_rate(BODY[\"rates\"][2])\r\n        print(\"economy label:\", rate.label())\r\n        self.assertEqual(rate.eta_days, 7)\r\n\r\n    def test_unavailable_services_are_dropped(self):\r\n        rates = fetch_rates(FakeCarrierClient(BODY), PARCEL)\r\n        self.assertEqual([r.service for r in rates], [\"ground\", \"express\", \"economy\"])\r\n\r\n    def test_options_are_sorted_by_price_then_speed(self):\r\n        options = shipping_options(FakeCarrierClient(BODY), PARCEL, cart_total_cents=2000)\r\n        self.assertEqual([o[\"service\"] for o in options], [\"economy\", \"ground\", \"express\"])\r\n        self.assertEqual(fastest_option(options)[\"service\"], \"express\")\r\n        summary = checkout_summary(FakeCarrierClient(BODY), PARCEL, 2000, deadline_days=5)\r\n        self.assertEqual(summary[\"cheapest_in_time\"][\"service\"], \"ground\")\r\n\r\n    def test_free_ground_shipping_over_threshold(self):\r\n        options = shipping_options(FakeCarrierClient(BODY), PARCEL, cart_total_cents=9000)\r\n        self.assertEqual(options[0], {\"service\": \"ground\", \"price_cents\": 0, \"eta_days\": 5})\r\n\r\n    def test_carrier_outage_yields_no_options(self):\r\n        self.assertEqual(shipping_options(FakeCarrierClient(fail=True), PARCEL, 2000), [])\r\n\r\n\r\nif __name__ == \"__main__\":\r\n    unittest.main()\r\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.integrations.third_party_adapters",
+    "backend.api.request_validation"
+  ]
+}

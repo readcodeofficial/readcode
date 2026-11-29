@@ -1,0 +1,29 @@
+{
+  "id": "0c1b1b32-056c-4187-a5fb-9126173ed75e",
+  "title": "Currency conversion with cached exchange-rate quotes that expire at the wrong moment",
+  "name": "FX quote expiry",
+  "createdAt": "2026-11-29T02:35:39.866Z",
+  "durationMinutes": 20,
+  "language": "Java",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "The rate provider bills per call and we configured a 1.5 second quote TTL, but it is called far more often than that implies, and when we tried a 500 ms TTL for a volatile pair every single conversion hit the provider. Quotes with whole-second TTLs such as 5 seconds behave. Fix RateCache.java so the tests pass.",
+      "editable": [
+        "fx/RateCache.java"
+      ],
+      "tests": [
+        {
+          "path": "fx/ConversionServiceTest.java",
+          "content": "package fx;\n\nimport static readcode.Assert.*;\n\nimport java.time.Duration;\nimport java.time.Instant;\n\npublic class ConversionServiceTest {\n    private ManualClock clock;\n    private FakeRateProvider provider;\n\n    public void setUp() {\n        clock = new ManualClock(Instant.parse(\"2026-11-19T09:00:00Z\"));\n        provider = new FakeRateProvider(clock);\n        provider.setRate(\"USD/EUR\", \"0.92\");\n    }\n\n    private ConversionService serviceWithTtl(Duration ttl) {\n        return new ConversionService(new RateCache(provider, clock, ttl));\n    }\n\n    public void testConvertsUsingTheRate() {\n        ConversionService service = serviceWithTtl(Duration.ofSeconds(5));\n        assertEquals(9_200L, service.convert(10_000, \"USD\", \"EUR\"));\n    }\n\n    public void testSameCurrencyNeedsNoRate() {\n        ConversionService service = serviceWithTtl(Duration.ofSeconds(5));\n        assertEquals(1_234L, service.convert(1_234, \"USD\", \"USD\"));\n        assertEquals(0L, provider.fetches());\n    }\n\n    public void testQuoteIsReusedWithinWholeSecondTtl() {\n        ConversionService service = serviceWithTtl(Duration.ofSeconds(5));\n        service.convert(100, \"USD\", \"EUR\");\n        clock.advance(Duration.ofSeconds(4));\n        service.convert(100, \"USD\", \"EUR\");\n        assertEquals(1L, provider.fetches());\n    }\n\n    public void testQuoteIsRefetchedAfterTtl() {\n        ConversionService service = serviceWithTtl(Duration.ofSeconds(5));\n        assertEquals(9_200L, service.convert(10_000, \"USD\", \"EUR\"));\n        provider.setRate(\"USD/EUR\", \"0.95\");\n        clock.advance(Duration.ofSeconds(6));\n        assertEquals(9_500L, service.convert(10_000, \"USD\", \"EUR\"), \"a quote older than the TTL must be refreshed\");\n    }\n\n    public void testQuoteIsReusedWithinFractionalTtl() {\n        ConversionService service = serviceWithTtl(Duration.ofMillis(1_500));\n        service.convert(100, \"USD\", \"EUR\");\n        clock.advance(Duration.ofMillis(1_200));\n        service.convert(100, \"USD\", \"EUR\");\n        System.out.println(\"fetches with a 1.5s TTL after 1.2s: \" + provider.fetches());\n        assertEquals(1L, provider.fetches(), \"a 1.2 second old quote is within a 1.5 second TTL\");\n    }\n\n    public void testSubSecondTtlStillCaches() {\n        RateCache cache = new RateCache(provider, clock, Duration.ofMillis(500));\n        cache.get(\"USD/EUR\");\n        clock.advance(Duration.ofMillis(100));\n        cache.get(\"USD/EUR\");\n        assertEquals(1L, provider.fetches(), \"a 100 ms old quote is within a 500 ms TTL\");\n        assertEquals(1L, cache.hits());\n    }\n\n    public void testFractionalTtlExpires() {\n        ConversionService service = serviceWithTtl(Duration.ofMillis(1_500));\n        service.convert(100, \"USD\", \"EUR\");\n        clock.advance(Duration.ofMillis(1_600));\n        service.convert(100, \"USD\", \"EUR\");\n        assertEquals(2L, provider.fetches());\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.caching.ttls_and_expiry",
+    "backend.caching.cache_invalidation",
+    "backend.caching.cache_aside_vs_write_through"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "clinic/runner.py",
+          "content": "import sqlite3\n\n\nclass Migrator:\n    def __init__(self, conn, migrations):\n        self.conn = conn\n        self.migrations = migrations\n        self.conn.execute(\n            \"CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)\"\n        )\n        self.conn.commit()\n\n    def applied(self):\n        rows = self.conn.execute(\"SELECT name FROM schema_migrations\").fetchall()\n        return {row[0] for row in rows}\n\n    def pending(self):\n        done = self.applied()\n        return [name for name in sorted(self.migrations, key=lambda name: int(name.split(\"_\", 1)[0])) if name not in done]\n\n    def migrate(self):\n        ran = []\n        for name in self.pending():\n            script = (\n                \"BEGIN;\\n\"\n                + self.migrations[name]\n                + f\"\\nINSERT INTO schema_migrations (name) VALUES ('{name}');\\nCOMMIT;\"\n            )\n            try:\n                self.conn.executescript(script)\n            except sqlite3.Error:\n                self.conn.rollback()\n                raise\n            ran.append(name)\n        return ran\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "pending() orders migrations by sorting their file-style names as strings. That works up to 9, but '10_index_appointments_by_doctor' sorts before '1_create_patients' because the character '0' is less than '_', so on an empty database the index is created before its table exists and the run crashes. Existing databases only ever have 10 and 11 left to apply, so they hid the problem. The fix sorts by the numeric version prefix, which restores the intended order for any number of digits."
+  ]
+}

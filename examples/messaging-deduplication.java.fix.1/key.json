@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "receiving/ReceivingConsumer.java",
+          "content": "package receiving;\n\nimport java.util.HashSet;\nimport java.util.Set;\n\n/** Applies \"goods received\" messages from the warehouse feed to the stock ledger. */\npublic final class ReceivingConsumer {\n    private final StockLedger ledger;\n    private final Set<String> processed = new HashSet<>();\n\n    public ReceivingConsumer(StockLedger ledger) {\n        this.ledger = ledger;\n    }\n\n    /** Returns true if the message changed the ledger, false if it was a duplicate. */\n    public boolean handle(Delivery delivery) {\n        if (!processed.add(delivery.messageId())) {\n            return false;\n        }\n        ledger.receive(delivery.sku(), delivery.quantity());\n        return true;\n    }\n\n    /** Consumes everything currently queued and returns how many messages were applied. */\n    public int drain(MessageBroker broker) {\n        int applied = 0;\n        Delivery delivery;\n        while ((delivery = broker.poll()) != null) {\n            if (handle(delivery)) {\n                applied++;\n            }\n            broker.ack(delivery);\n        }\n        return applied;\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "The deduplication set stores whole Delivery records, and a record's equals() compares every component, including the broker's attempt counter. A redelivery has the same messageId but attempt 2, so it is not equal to the stored attempt-1 record and gets applied again, while an exact producer retry (same attempt) happens to be caught. Tracking only the messageId, which is the logical identity of the message, makes redeliveries of any attempt recognised as duplicates."
+  ]
+}

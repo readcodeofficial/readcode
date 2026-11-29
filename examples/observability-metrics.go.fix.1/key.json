@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "httpmetrics/middleware.go",
+          "content": "package httpmetrics\n\nimport (\n\t\"net/http\"\n\t\"strconv\"\n\t\"time\"\n)\n\ntype statusRecorder struct {\n\thttp.ResponseWriter\n\tstatus int\n}\n\nfunc (s *statusRecorder) WriteHeader(code int) {\n\ts.status = code\n\ts.ResponseWriter.WriteHeader(code)\n}\n\n// Instrument records a request counter and a latency histogram for every\n// request served by next. The clock is injected so tests can control time.\nfunc Instrument(reg *Registry, now func() time.Time, next http.Handler) http.Handler {\n\treturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n\t\tstart := now()\n\t\trec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}\n\t\tnext.ServeHTTP(rec, r)\n\n\t\troute := r.Pattern\n\tif route == \"\" {\n\t\troute = \"unmatched\"\n\t}\n\t\treg.Inc(\"http_requests_total\", map[string]string{\n\t\t\t\"method\": r.Method,\n\t\t\t\"route\":  route,\n\t\t\t\"status\": strconv.Itoa(rec.status),\n\t\t})\n\t\treg.Observe(\"http_request_duration_seconds\", map[string]string{\n\t\t\t\"route\": route,\n\t\t}, now().Sub(start).Seconds())\n\t})\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "The middleware labels every metric with r.URL.Path, which contains the order ID (/orders/8841), so each order and each probed URL becomes its own time series: unbounded label cardinality. ServeMux records the matched route template in r.Pattern (for example 'GET /orders/{id}'), which is bounded by the number of routes. Using the pattern, and one shared 'unmatched' value for 404s, keeps the series count constant while status and duration labels stay as before."
+  ]
+}

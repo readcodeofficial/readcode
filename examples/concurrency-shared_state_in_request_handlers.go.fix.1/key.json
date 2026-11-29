@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "invoices/handler.go",
+          "content": "package invoices\n\nimport (\n\t\"encoding/json\"\n\t\"errors\"\n\t\"net/http\"\n)\n\ntype summary struct {\n\tTenant   string `json:\"tenant\"`\n\tCustomer string `json:\"customer\"`\n\tCurrency string `json:\"currency\"`\n\tCount    int    `json:\"count\"`\n\tTotal    string `json:\"total\"`\n}\n\n// Handler serves GET /invoices?customer=ID for the tenant named in the\n// X-Tenant header. One Handler is shared by all requests.\ntype Handler struct {\n\tstore Store\n}\n\nfunc NewHandler(store Store) *Handler {\n\treturn &Handler{store: store}\n}\n\nfunc (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {\n\ttenant := r.Header.Get(\"X-Tenant\")\n\tcustomer := r.URL.Query().Get(\"customer\")\n\tif tenant == \"\" || customer == \"\" {\n\t\thttp.Error(w, \"tenant and customer are required\", http.StatusBadRequest)\n\t\treturn\n\t}\n\n\tcfg, err := h.store.Config(r.Context(), tenant)\n\tif errors.Is(err, ErrUnknownTenant) {\n\t\thttp.Error(w, \"unknown tenant\", http.StatusNotFound)\n\t\treturn\n\t}\n\tif err != nil {\n\t\thttp.Error(w, \"internal error\", http.StatusInternalServerError)\n\t\treturn\n\t}\n\n\tlist, err := h.store.Invoices(r.Context(), tenant, customer)\n\tif err != nil {\n\t\thttp.Error(w, \"internal error\", http.StatusInternalServerError)\n\t\treturn\n\t}\n\n\tw.Header().Set(\"Content-Type\", \"application/json\")\n\tjson.NewEncoder(w).Encode(summarize(cfg, tenant, customer, list))\n}\n\nfunc summarize(cfg Config, tenant, customer string, list []Invoice) summary {\n\tvar total int64\n\tfor _, inv := range list {\n\t\ttotal += inv.Cents\n\t}\n\treturn summary{\n\t\tTenant:   tenant,\n\t\tCustomer: customer,\n\t\tCurrency: cfg.Currency,\n\t\tCount:    len(list),\n\t\tTotal:    FormatMoney(total, cfg),\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "net/http serves every request on its own goroutine but through the same Handler value, and ServeHTTP stores the tenant's Config in the h.cfg field and reads it back later in summarize. Two requests in flight both write that single field, so whichever wrote last wins and the other renders its response with the wrong tenant's currency. Per-request data must live in local variables (or the request context), not on the shared handler. The fix drops the field, keeps cfg as a local in ServeHTTP and passes it to summarize explicitly."
+  ]
+}

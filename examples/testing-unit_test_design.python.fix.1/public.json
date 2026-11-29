@@ -1,0 +1,27 @@
+{
+  "id": "f656600d-e451-4b3e-8b06-6dba4ff94237",
+  "title": "Invoice reminder job and its in-memory test doubles shipped alongside it",
+  "name": "Reminder test doubles",
+  "createdAt": "2026-11-29T02:45:24.148Z",
+  "durationMinutes": 20,
+  "language": "Python",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "CI for the dunning service is red, but only when the whole suite runs: each reminder test passes when run alone, yet most of them fail together with 'unexpected emails' that were sent by other tests. The production job code has been reviewed and does not send anything extra. Fix dunning/testing.py (the shared test doubles) so the tests pass.",
+      "editable": [
+        "dunning/testing.py"
+      ],
+      "tests": [
+        {
+          "path": "test_reminders.py",
+          "content": "import unittest\r\nfrom datetime import date\r\n\r\nfrom dunning.models import Invoice\r\nfrom dunning.reminders import ReminderJob, summarize\r\nfrom dunning.testing import FakeClock, RecordingMailer\r\n\r\n\r\ndef invoice(id=\"INV-1\", email=\"ann@example.com\", due=date(2025, 3, 1), **kw):\r\n    return Invoice(id=id, customer_email=email, amount_cents=12950, due_date=due, **kw)\r\n\r\n\r\nclass ReminderTests(unittest.TestCase):\r\n    def setUp(self):\r\n        self.mailer = RecordingMailer()\r\n        self.clock = FakeClock(date(2025, 3, 1))\r\n        self.job = ReminderJob(self.mailer, self.clock)\r\n\r\n    def test_a_fresh_mailbox_is_empty(self):\r\n        print(\"mailbox at start of test:\", self.mailer.sent)\r\n        self.assertEqual(self.mailer.sent, [])\r\n\r\n    def test_nothing_is_sent_before_the_first_threshold(self):\r\n        self.clock.advance(2)\r\n        self.assertEqual(self.job.run([invoice()]), [])\r\n        self.assertEqual(self.mailer.sent, [])\r\n\r\n    def test_first_reminder_goes_out_after_three_days(self):\r\n        self.clock.advance(3)\r\n        self.job.run([invoice()])\r\n        self.assertEqual(len(self.mailer.sent), 1)\r\n        to, subject, body = self.mailer.sent[0]\r\n        self.assertEqual(to, \"ann@example.com\")\r\n        self.assertEqual(subject, \"Friendly reminder: invoice INV-1 is overdue\")\r\n        self.assertIn(\"$129.50\", body)\r\n\r\n    def test_running_twice_on_the_same_day_does_not_duplicate(self):\r\n        inv = invoice()\r\n        self.clock.advance(4)\r\n        self.job.run([inv])\r\n        self.job.run([inv])\r\n        self.assertEqual(len(self.mailer.sent), 1)\r\n\r\n    def test_reminders_escalate_and_paid_invoices_are_skipped(self):\r\n        late, paid = invoice(), invoice(id=\"INV-2\", email=\"bob@example.com\", paid=True)\r\n        for days in (3, 4, 7):\r\n            self.clock.advance(days if days == 3 else days - 3)\r\n            self.job.run([late, paid])\r\n        self.clock.advance(7)\r\n        self.job.run([late, paid])\r\n        subjects = [s for _, s, _ in self.mailer.sent]\r\n        self.assertEqual(\r\n            subjects,\r\n            [\r\n                \"Friendly reminder: invoice INV-1 is overdue\",\r\n                \"Second notice: invoice INV-1 is overdue\",\r\n                \"Final notice: invoice INV-1 is seriously overdue\",\r\n            ],\r\n        )\r\n\r\n    def test_one_failing_mailbox_does_not_stop_the_others(self):\r\n        self.mailer.fail_for.add(\"bad@example.com\")\r\n        invoices = [invoice(), invoice(id=\"INV-2\", email=\"bad@example.com\"), invoice(id=\"INV-3\", email=\"cy@example.com\")]\r\n        self.clock.advance(5)\r\n        failed = self.job.run(invoices)\r\n        self.assertEqual(failed, [\"INV-2\"])\r\n        self.assertEqual(self.mailer.recipients(), [\"ann@example.com\", \"cy@example.com\"])\r\n        self.assertEqual(summarize(invoices, failed), {\"unpaid\": 3, \"reminded\": 2, \"failed\": 1})\r\n        self.assertEqual(invoices[1].last_stage, 0, \"failed invoice must be retried next run\")\r\n\r\n    def test_each_mailer_has_its_own_mailbox(self):\r\n        first, second = RecordingMailer(), RecordingMailer()\r\n        first.send(\"x@example.com\", \"s\", \"b\")\r\n        self.assertEqual(second.sent, [], \"a new mailer must start empty\")\r\n        self.assertIsNot(first.sent, second.sent)\r\n\r\n\r\nif __name__ == \"__main__\":\r\n    unittest.main()\r\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.testing.unit_test_design"
+  ]
+}

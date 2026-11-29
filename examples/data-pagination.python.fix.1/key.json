@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "feed/repo.py",
+          "content": "from feed.cursor import decode_cursor, encode_cursor\n\n\nclass EventRepo:\n    def __init__(self, conn):\n        self.conn = conn\n\n    def add(self, actor, action):\n        cur = self.conn.execute(\n            \"INSERT INTO events (actor, action) VALUES (?, ?)\", (actor, action)\n        )\n        self.conn.commit()\n        return cur.lastrowid\n\n    def remove(self, event_id):\n        self.conn.execute(\"DELETE FROM events WHERE id = ?\", (event_id,))\n        self.conn.commit()\n\n    def page(self, cursor, limit):\n        last_seen = decode_cursor(cursor)\n        if last_seen is None:\n            rows = self.conn.execute(\n                \"SELECT id, actor, action FROM events ORDER BY id DESC LIMIT ?\",\n                (limit + 1,),\n            ).fetchall()\n        else:\n            rows = self.conn.execute(\n                \"SELECT id, actor, action FROM events WHERE id < ? ORDER BY id DESC LIMIT ?\",\n                (last_seen, limit + 1),\n            ).fetchall()\n        has_more = len(rows) > limit\n        items = [dict(r) for r in rows[:limit]]\n        next_cursor = encode_cursor(items[-1][\"id\"]) if has_more else None\n        return items, next_cursor\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "The cursor handed to the client is just an offset (how many rows to skip), and page() applies it with LIMIT/OFFSET on a feed that keeps changing. A new event shifts every existing row down by one, so the next page starts one row too early and repeats an item; a deletion shifts rows up and an item is skipped. The fix makes the cursor the id of the last item returned and queries WHERE id < cursor ORDER BY id DESC LIMIT n, which is anchored to a real row and is unaffected by rows added or removed above it (and avoids scanning the skipped rows). The limit+1 trick for detecting a next page is kept."
+  ]
+}

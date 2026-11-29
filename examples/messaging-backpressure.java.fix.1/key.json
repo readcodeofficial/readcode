@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "media/ThumbnailService.java",
+          "content": "package media;\n\nimport java.util.concurrent.*;\nimport java.util.concurrent.atomic.AtomicInteger;\n\n/** Renders thumbnails on a small worker pool; when the pool is saturated callers are told to back off. */\npublic final class ThumbnailService {\n    private final ThreadPoolExecutor pool;\n    private final Renderer renderer;\n    private final int queueCapacity;\n    private final AtomicInteger rejected = new AtomicInteger();\n\n    public ThumbnailService(int workers, int queueCapacity, Renderer renderer) {\n        this.renderer = renderer;\n        this.queueCapacity = queueCapacity;\n        this.pool = new ThreadPoolExecutor(workers, workers, 0L, TimeUnit.MILLISECONDS,\n                new ArrayBlockingQueue<>(queueCapacity), new ThreadPoolExecutor.AbortPolicy());\n    }\n\n    /** Returns true when the job was accepted, false when the service is saturated. */\n    public boolean submit(String photoId) {\n        try {\n            pool.execute(() -> renderer.render(photoId));\n            return true;\n        } catch (RejectedExecutionException e) {\n            rejected.incrementAndGet();\n            return false;\n        }\n    }\n\n    public int queued() {\n        return pool.getQueue().size();\n    }\n\n    public int capacity() {\n        return queueCapacity;\n    }\n\n    public int rejectedCount() {\n        return rejected.get();\n    }\n\n    public boolean shutdown(long timeoutMillis) throws InterruptedException {\n        pool.shutdown();\n        return pool.awaitTermination(timeoutMillis, TimeUnit.MILLISECONDS);\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "The ThreadPoolExecutor is built with a LinkedBlockingQueue created without a capacity, which is effectively unbounded (Integer.MAX_VALUE). Once all workers are busy, execute() just keeps enqueueing, so the AbortPolicy never fires, submit() never returns false, and the backlog grows without limit. The configured queueCapacity was only used for reporting. Passing a bounded ArrayBlockingQueue(queueCapacity) makes the pool reject when workers and queue are full, so the handler can answer 429 and the caller backs off."
+  ]
+}

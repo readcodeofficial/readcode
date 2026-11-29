@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "fx/RateCache.java",
+          "content": "package fx;\n\nimport java.time.Clock;\nimport java.time.Duration;\nimport java.util.Map;\nimport java.util.concurrent.ConcurrentHashMap;\n\npublic final class RateCache {\n    private final RateProvider provider;\n    private final Clock clock;\n    private final Duration ttl;\n    private final Map<String, Quote> quotes = new ConcurrentHashMap<>();\n    private int hits;\n\n    public RateCache(RateProvider provider, Clock clock, Duration ttl) {\n        this.provider = provider;\n        this.clock = clock;\n        this.ttl = ttl;\n    }\n\n    public Quote get(String pair) {\n        Quote cached = quotes.get(pair);\n        if (cached != null && isFresh(cached)) {\n            hits++;\n            return cached;\n        }\n        Quote fresh = provider.fetch(pair);\n        quotes.put(pair, fresh);\n        return fresh;\n    }\n\n    private boolean isFresh(Quote quote) {\n        Duration age = Duration.between(quote.fetchedAt(), clock.instant());\n        return age.compareTo(ttl) < 0;\n    }\n\n    public int hits() {\n        return hits;\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "isFresh() compares age.toSeconds() with ttl.toSeconds(), and Duration.toSeconds() truncates to whole seconds. A 1.5 second TTL becomes 1 second, so quotes are treated as expired after 1 second (and a quote that is 1.9 seconds old counts as 1), and a 500 ms TTL becomes 0 so nothing is ever fresh and every call goes to the provider. Whole-second TTLs happen to work, which hides the problem. Comparing the two Durations directly keeps full precision."
+  ]
+}

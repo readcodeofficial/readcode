@@ -1,0 +1,28 @@
+{
+  "id": "c445eb15-a170-4b8b-90bc-f1b46595355d",
+  "title": "Support ticket attachments: a path check that is almost right",
+  "name": "Attachment path guard",
+  "createdAt": "2026-11-29T02:44:38.641Z",
+  "durationMinutes": 19,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "A security researcher reported that the attachment download endpoint can be used to read files from the neighbouring attachments-archive directory (old, restricted tickets) by asking for a name that starts with '../attachments-archive/'. Plain '../../etc/passwd' style requests are already refused, and uploads show the same hole. Fix attachments/store.go so the tests pass.",
+      "editable": [
+        "attachments/store.go"
+      ],
+      "tests": [
+        {
+          "path": "attachments_test.go",
+          "content": "package tests\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"net/url\"\n\t\"path/filepath\"\n\t\"strings\"\n\t\"testing\"\n\n\t\"exercise/src/attachments\"\n)\n\nfunc setup() (*attachments.Store, *attachments.MemFS) {\n\tfs := attachments.NewMemFS()\n\troot := filepath.Join(string(filepath.Separator), \"srv\", \"attachments\")\n\tarchive := filepath.Join(string(filepath.Separator), \"srv\", \"attachments-archive\")\n\tfs.WriteFile(filepath.Join(root, \"tickets\", \"42\", \"log.txt\"), []byte(\"ticket 42 log\"))\n\tfs.WriteFile(filepath.Join(archive, \"secret.txt\"), []byte(\"RESTRICTED\"))\n\treturn attachments.NewStore(root, fs), fs\n}\n\nfunc get(h http.Handler, name string) *httptest.ResponseRecorder {\n\trec := httptest.NewRecorder()\n\th.ServeHTTP(rec, httptest.NewRequest(\"GET\", \"/files?name=\"+url.QueryEscape(name), nil))\n\treturn rec\n}\n\nfunc TestReadsNestedAttachment(t *testing.T) {\n\ts, _ := setup()\n\tdata, err := s.Open(\"tickets/42/log.txt\")\n\tif err != nil || string(data) != \"ticket 42 log\" {\n\t\tt.Fatalf(\"got %q, %v\", data, err)\n\t}\n}\n\nfunc TestDotDotsThatStayInsideAreAllowed(t *testing.T) {\n\ts, _ := setup()\n\tdata, err := s.Open(\"tickets/7/../42/log.txt\")\n\tif err != nil || string(data) != \"ticket 42 log\" {\n\t\tt.Fatalf(\"got %q, %v\", data, err)\n\t}\n}\n\nfunc TestTraversalAboveRootIsRefused(t *testing.T) {\n\ts, _ := setup()\n\tfor _, name := range []string{\"../../etc/passwd\", \"../../../../../etc/passwd\", \"tickets/../../../etc/passwd\"} {\n\t\tif _, err := s.Open(name); !errors.Is(err, attachments.ErrOutsideRoot) {\n\t\t\tt.Errorf(\"%q: want ErrOutsideRoot, got %v\", name, err)\n\t\t}\n\t}\n}\n\nfunc TestSiblingDirectorySharingTheRootPrefixIsRefused(t *testing.T) {\n\ts, _ := setup()\n\tp, err := s.Resolve(\"../attachments-archive/secret.txt\")\n\tfmt.Printf(\"resolved sibling name to %q (err=%v)\\n\", p, err)\n\tif !errors.Is(err, attachments.ErrOutsideRoot) {\n\t\tt.Fatalf(\"../attachments-archive/secret.txt must be refused, resolved to %q\", p)\n\t}\n}\n\nfunc TestDownloadEndpointDoesNotServeTheArchive(t *testing.T) {\n\ts, _ := setup()\n\trec := get(attachments.Handler(s), \"../attachments-archive/secret.txt\")\n\tif rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), \"RESTRICTED\") {\n\t\tt.Fatalf(\"status=%d body=%q, want 403 without the archived content\", rec.Code, rec.Body.String())\n\t}\n}\n\nfunc TestUploadCannotWriteIntoTheSibling(t *testing.T) {\n\ts, fs := setup()\n\terr := s.Save(\"../attachments-archive/planted.txt\", []byte(\"x\"))\n\tif !errors.Is(err, attachments.ErrOutsideRoot) {\n\t\tt.Fatalf(\"want ErrOutsideRoot, got %v\", err)\n\t}\n\tfor _, p := range fs.Paths() {\n\t\tif strings.HasSuffix(p, \"planted.txt\") {\n\t\t\tt.Fatalf(\"file was written to %q\", p)\n\t\t}\n\t}\n}\n\nfunc TestEmptyAndMissingNames(t *testing.T) {\n\ts, _ := setup()\n\tif _, err := s.Open(\"  \"); !errors.Is(err, attachments.ErrEmptyName) {\n\t\tt.Fatalf(\"blank name: %v\", err)\n\t}\n\tif rec := get(attachments.Handler(s), \"tickets/42/none.txt\"); rec.Code != 404 {\n\t\tt.Fatalf(\"missing file: %d\", rec.Code)\n\t}\n}\n\nfunc TestUploadThenDownloadRoundTrip(t *testing.T) {\n\ts, _ := setup()\n\th := attachments.Handler(s)\n\trec := httptest.NewRecorder()\n\th.ServeHTTP(rec, httptest.NewRequest(\"PUT\", \"/files?name=tickets/43/a.png\", strings.NewReader(\"PNGDATA\")))\n\tif rec.Code != http.StatusCreated {\n\t\tt.Fatalf(\"upload status %d\", rec.Code)\n\t}\n\tif got := get(h, \"tickets/43/a.png\"); got.Code != 200 || got.Body.String() != \"PNGDATA\" {\n\t\tt.Fatalf(\"download: %d %q\", got.Code, got.Body.String())\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.security.input_sanitization",
+    "backend.api.request_validation"
+  ]
+}

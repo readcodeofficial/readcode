@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "gateway/secret.go",
+          "content": "package gateway\n\nimport (\n\t\"encoding/json\"\n\t\"log/slog\"\n)\n\nconst redacted = \"[REDACTED]\"\n\n// Secret is a credential that must never be printed or logged.\ntype Secret string\n\n// Reveal returns the raw value; call it only where the credential is used.\nfunc (s Secret) Reveal() string { return string(s) }\n\nfunc (s Secret) String() string { return redacted }\n\n// MarshalJSON keeps the value out of JSON documents.\nfunc (s Secret) MarshalJSON() ([]byte, error) { return json.Marshal(redacted) }\n\nfunc (s Secret) GoString() string { return redacted }\n\nfunc (s Secret) LogValue() slog.Value { return slog.StringValue(redacted) }\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "Secret implements fmt.Stringer and slog.LogValuer, which is why formatted strings and structured logs are clean. encoding/json knows nothing about String(): a Secret is a string kind, so json.Marshal writes its raw value, and the admin endpoint serialises the whole Config. Giving Secret a MarshalJSON that emits the placeholder closes that path; Reveal still returns the real value for signing."
+  ]
+}

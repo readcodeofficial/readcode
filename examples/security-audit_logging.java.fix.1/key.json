@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "payroll/SalaryService.java",
+          "content": "package payroll;\n\nimport java.time.Clock;\nimport java.util.NoSuchElementException;\nimport java.util.Set;\n\npublic class SalaryService {\n\n    public record Principal(String name, Set<String> roles) {}\n\n    private final InMemorySalaryStore store;\n    private final AuditLog audit;\n    private final Clock clock;\n\n    public SalaryService(InMemorySalaryStore store, AuditLog audit, Clock clock) {\n        this.store = store;\n        this.audit = audit;\n        this.clock = clock;\n    }\n\n    public void changeSalary(Principal actor, String employeeId, long newSalaryCents) {\n        try {\n            if (!actor.roles().contains(\"HR_ADMIN\")) {\n                throw new SecurityException(\"actor lacks HR_ADMIN\");\n            }\n            long old = store.salary(employeeId)\n                    .orElseThrow(() -> new NoSuchElementException(\"no employee \" + employeeId));\n            store.update(employeeId, newSalaryCents);\n            record(actor, employeeId, AuditEvent.Outcome.SUCCESS, old + \" -> \" + newSalaryCents);\n        } catch (SecurityException e) {\n            record(actor, employeeId, AuditEvent.Outcome.DENIED, e.getMessage());\n            throw e;\n        } catch (RuntimeException e) {\n            record(actor, employeeId, AuditEvent.Outcome.FAILED, e.getClass().getSimpleName());\n            throw e;\n        }\n    }\n\n    private void record(Principal actor, String target, AuditEvent.Outcome outcome, String detail) {\n        audit.record(new AuditEvent(clock.instant(), actor.name(), \"salary.change\", target, outcome, detail));\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "changeSalary only writes an audit event on the success path, as the last statement. A refused actor throws SecurityException and a store or lookup failure throws before that line, so neither leaves any trace, and an attacker probing the endpoint is invisible. The fix wraps the operation so denied attempts are recorded as DENIED and any other failure as FAILED (without leaking salary figures into the detail), then rethrows so callers still see the error. Auditing the attempt rather than just the effect is what makes the log useful for investigations."
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "booking/pool.py",
+          "content": "import queue\nfrom contextlib import contextmanager\n\n\nclass PoolTimeout(Exception):\n    pass\n\n\nclass ConnectionPool:\n    def __init__(self, factory, size, timeout=0.05):\n        self.size = size\n        self.timeout = timeout\n        self._idle = queue.Queue()\n        for _ in range(size):\n            self._idle.put(factory())\n\n    @contextmanager\n    def connection(self):\n        try:\n            conn = self._idle.get(timeout=self.timeout)\n        except queue.Empty:\n            raise PoolTimeout(f\"no free connection after {self.timeout}s\") from None\n        try:\n            yield conn\n        finally:\n            conn.rollback()\n            self._idle.put(conn)\n\n    def idle_count(self):\n        return self._idle.qsize()\n\n    def close(self):\n        while not self._idle.empty():\n            self._idle.get_nowait().close()\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "connection() is a generator-based context manager, and an exception raised inside the with-block is re-raised at the yield. Because the release code (rollback and put back on the queue) comes after the yield with no try/finally, it never runs when the block fails: every refused booking permanently leaks one connection, and with a pool of a few connections the whole service starves and every request ends in PoolTimeout. Wrapping the yield in try/finally always returns the connection, and rolling back there also discards the uncommitted attempt row so the next borrower does not inherit an open transaction."
+  ]
+}

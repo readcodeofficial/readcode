@@ -1,0 +1,28 @@
+{
+  "id": "e7109bca-2e36-490e-a3c1-0bab4a69517d",
+  "title": "Shipping rate quotes: carrier lookups that outlive the request",
+  "name": "Carrier quote fan-out",
+  "createdAt": "2026-11-29T02:43:54.407Z",
+  "durationMinutes": 20,
+  "language": "Go",
+  "questions": [
+    {
+      "kind": "fix",
+      "prompt": "The checkout page asks every carrier for a shipping quote in parallel and shows the first one that answers. Since we added more carriers, the quote service's memory and goroutine count climb steadily after each deploy, even though responses are fast and callers cancel properly. Fix quotes/aggregator.go so the tests pass.",
+      "editable": [
+        "quotes/aggregator.go"
+      ],
+      "tests": [
+        {
+          "path": "quotes_test.go",
+          "content": "package tests\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\"fmt\"\n\t\"testing\"\n\t\"time\"\n\n\t\"exercise/src/quotes\"\n)\n\ntype fake struct {\n\tname  string\n\tcents int\n\terr   error\n\tblock bool // wait until the context is cancelled, then return its error\n}\n\nfunc (f fake) Name() string { return f.name }\n\nfunc (f fake) Quote(ctx context.Context, p quotes.Parcel) (quotes.Quote, error) {\n\tif f.block {\n\t\t<-ctx.Done()\n\t\treturn quotes.Quote{}, ctx.Err()\n\t}\n\tif f.err != nil {\n\t\treturn quotes.Quote{}, f.err\n\t}\n\treturn quotes.Quote{Carrier: f.name, Cents: f.cents}, nil\n}\n\nvar parcel = quotes.Parcel{WeightGrams: 800, Destination: \"NL\"}\n\n// first calls First from a goroutine so a hang fails the test instead of\n// blocking it forever.\nfunc first(t *testing.T, a *quotes.Aggregator, ctx context.Context) (quotes.Quote, error) {\n\tt.Helper()\n\ttype out struct {\n\t\tq   quotes.Quote\n\t\terr error\n\t}\n\tch := make(chan out, 1)\n\tgo func() { q, err := a.First(ctx, parcel); ch <- out{q, err} }()\n\tselect {\n\tcase o := <-ch:\n\t\treturn o.q, o.err\n\tcase <-time.After(3 * time.Second):\n\t\tt.Fatal(\"First did not return within 3s\")\n\t\treturn quotes.Quote{}, nil\n\t}\n}\n\nfunc waitIdle(a *quotes.Aggregator) int {\n\tdeadline := time.Now().Add(2 * time.Second)\n\tfor a.Active() != 0 && time.Now().Before(deadline) {\n\t\ttime.Sleep(5 * time.Millisecond)\n\t}\n\treturn a.Active()\n}\n\nfunc TestFirstReturnsTheAnsweringCarrier(t *testing.T) {\n\ta := &quotes.Aggregator{Carriers: []quotes.Carrier{fake{name: \"slow\", block: true}, fake{name: \"fast\", cents: 899}}}\n\tq, err := first(t, a, context.Background())\n\tif err != nil || q.Carrier != \"fast\" || q.Cents != 899 {\n\t\tt.Fatalf(\"got %+v, %v\", q, err)\n\t}\n}\n\nfunc TestFailingCarrierIsSkipped(t *testing.T) {\n\ta := &quotes.Aggregator{Carriers: []quotes.Carrier{fake{name: \"down\", err: errors.New(\"503\")}, fake{name: \"ok\", cents: 500}}}\n\tq, err := first(t, a, context.Background())\n\tif err != nil || q.Carrier != \"ok\" {\n\t\tt.Fatalf(\"got %+v, %v\", q, err)\n\t}\n}\n\nfunc TestAllCarriersFailingReportsEveryError(t *testing.T) {\n\ta := &quotes.Aggregator{Carriers: []quotes.Carrier{\n\t\tfake{name: \"a\", err: errors.New(\"boom-a\")}, fake{name: \"b\", err: errors.New(\"boom-b\")},\n\t}}\n\t_, err := first(t, a, context.Background())\n\tif err == nil || !contains(err.Error(), \"boom-a\") || !contains(err.Error(), \"boom-b\") {\n\t\tt.Fatalf(\"want both errors, got %v\", err)\n\t}\n}\n\nfunc contains(s, sub string) bool {\n\tfor i := 0; i+len(sub) <= len(s); i++ {\n\t\tif s[i:i+len(sub)] == sub {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false\n}\n\nfunc TestSlowCarriersStopWhenThereIsAWinner(t *testing.T) {\n\ta := &quotes.Aggregator{Carriers: []quotes.Carrier{\n\t\tfake{name: \"fast\", cents: 700}, fake{name: \"s1\", block: true}, fake{name: \"s2\", block: true}, fake{name: \"s3\", block: true},\n\t}}\n\tfor i := 0; i < 5; i++ {\n\t\tif _, err := first(t, a, context.Background()); err != nil {\n\t\t\tt.Fatal(err)\n\t\t}\n\t}\n\tleft := waitIdle(a)\n\tfmt.Printf(\"lookups still running after 5 requests: %d\\n\", left)\n\tif left != 0 {\n\t\tt.Fatalf(\"%d carrier goroutines leaked after First returned\", left)\n\t}\n}\n\nfunc TestCallerCancellationStopsEverything(t *testing.T) {\n\ta := &quotes.Aggregator{Carriers: []quotes.Carrier{fake{name: \"s1\", block: true}, fake{name: \"s2\", block: true}}}\n\tctx, cancel := context.WithCancel(context.Background())\n\ttime.AfterFunc(20*time.Millisecond, cancel)\n\t_, err := first(t, a, ctx)\n\tif !errors.Is(err, context.Canceled) {\n\t\tt.Fatalf(\"want context.Canceled, got %v\", err)\n\t}\n\tif left := waitIdle(a); left != 0 {\n\t\tt.Fatalf(\"%d carrier goroutines still running after cancellation\", left)\n\t}\n}\n\nfunc TestServiceTimeoutIsReportedAsDeadlineExceeded(t *testing.T) {\n\ta := &quotes.Aggregator{Carriers: []quotes.Carrier{fake{name: \"s1\", block: true}}}\n\ts := &quotes.Service{Agg: a, Timeout: 30 * time.Millisecond}\n\tdone := make(chan error, 1)\n\tgo func() { _, err := s.QuoteFor(context.Background(), parcel); done <- err }()\n\tselect {\n\tcase err := <-done:\n\t\tif !errors.Is(err, context.DeadlineExceeded) {\n\t\t\tt.Fatalf(\"want DeadlineExceeded, got %v\", err)\n\t\t}\n\tcase <-time.After(3 * time.Second):\n\t\tt.Fatal(\"QuoteFor ignored its timeout\")\n\t}\n}\n\nfunc TestSurchargeIsAddedToTheWinningQuote(t *testing.T) {\n\ta := &quotes.Aggregator{Carriers: []quotes.Carrier{fake{name: \"ok\", cents: 1000}}}\n\ts := &quotes.Service{Agg: a, Timeout: time.Second, SurchargePct: 15}\n\tq, err := s.QuoteFor(context.Background(), parcel)\n\tif err != nil || q.Cents != 1150 {\n\t\tt.Fatalf(\"got %+v, %v\", q, err)\n\t}\n}\n"
+        }
+      ]
+    }
+  ],
+  "taxonomyVersion": "0.1.0",
+  "concepts": [
+    "backend.resources.context_cancellation",
+    "backend.concurrency.thread_and_worker_pools"
+  ]
+}

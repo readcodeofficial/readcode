@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "fulfilment/retry.js",
+          "content": "import { RetryExhaustedError, isRetryable } from \"./errors.js\";\n\nexport function backoffDelay(attempt, baseDelayMs, maxDelayMs = 5000) {\n    return Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1));\n}\n\nexport async function withRetry(operation, options = {}) {\n    const { attempts = 3, baseDelayMs = 100, sleep, onRetry } = options;\n    if (typeof sleep !== \"function\") {\n        throw new TypeError(\"withRetry needs a sleep function\");\n    }\n\n    let lastError;\n    for (let attempt = 1; attempt <= attempts; attempt++) {\n        try {\n            return await operation(attempt);\n        } catch (error) {\n            lastError = error;\n            if (!isRetryable(error)) {\n                throw error;\n            }\n            if (attempt < attempts) {\n                const delay = backoffDelay(attempt, baseDelayMs);\n                if (onRetry) {\n                    onRetry({ attempt, delay, error });\n                }\n                await sleep(delay);\n            }\n        }\n    }\n    throw new RetryExhaustedError(attempts, lastError);\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "withRetry returns the promise from operation(attempt) without awaiting it inside the try block. An async function's rejection therefore settles after the function has already returned, so the catch clause never runs: no error is classified, no backoff or onRetry happens, and the very first transient failure propagates to the pool as a plain failed order. The retry loop only worked for operations that throw synchronously, which the real warehouse client never does. Using return await keeps the pending promise inside the try, so rejections are caught, retried with backoff and finally wrapped in RetryExhaustedError, which makes the downstream retry counts, events and report correct."
+  ]
+}

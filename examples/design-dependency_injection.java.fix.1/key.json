@@ -1,0 +1,15 @@
+{
+  "answers": [
+    {
+      "solution": [
+        {
+          "path": "hotel/Container.java",
+          "content": "package hotel;\n\nimport java.util.HashMap;\nimport java.util.HashSet;\nimport java.util.Map;\nimport java.util.Set;\nimport java.util.function.Function;\n\n/** A minimal dependency-injection container: factories can resolve their own dependencies from it. */\npublic final class Container {\n    private final Map<Class<?>, Function<Container, ?>> factories = new HashMap<>();\n    private final Set<Class<?>> prototypes = new HashSet<>();\n    private final Map<Class<?>, Object> singletons = new HashMap<>();\n\n    /** One shared instance, created on first use. Registering again replaces the binding. */\n    public <T> void singleton(Class<T> type, Function<Container, ? extends T> factory) {\n        factories.put(type, factory);\n        prototypes.remove(type);\n        singletons.remove(type);\n    }\n\n    /** A fresh instance on every resolve. */\n    public <T> void prototype(Class<T> type, Function<Container, ? extends T> factory) {\n        factories.put(type, factory);\n        prototypes.add(type);\n        singletons.remove(type);\n    }\n\n    public <T> T resolve(Class<T> type) {\n        Function<Container, ?> factory = factories.get(type);\n        if (factory == null) throw new IllegalStateException(\"no binding for \" + type.getSimpleName());\n        if (prototypes.contains(type)) return type.cast(factory.apply(this));\n        Object instance = singletons.get(type);\n        if (instance == null) {\n            instance = factory.apply(this);\n            singletons.put(type, instance);\n        }\n        return type.cast(instance);\n    }\n}\n"
+        }
+      ]
+    }
+  ],
+  "explanations": [
+    "Singletons are created inside HashMap.computeIfAbsent, and the factory calls back into resolve(), which inserts the dependencies into the same map. HashMap forbids modifying itself from its mapping function and throws ConcurrentModificationException when it notices, so any service whose dependencies are not yet cached fails, while leaf services or pre-resolved dependencies work, which hides the problem. The fix looks the singleton up, builds it outside the map operation (so nested resolves can add their own entries), then stores it."
+  ]
+}

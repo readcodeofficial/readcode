@@ -23,7 +23,6 @@
   "taxonomyVersion": "0.1.0",
   "concepts": [
     "backend.concurrency.locking_and_lock_ordering",
-    "backend.concurrency.deadlocks",
-    "backend.data.transactions"
+    "backend.concurrency.deadlocks"
   ]
 }
